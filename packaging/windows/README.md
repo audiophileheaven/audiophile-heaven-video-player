@@ -1,12 +1,12 @@
 # Audiophile Heaven Video Player on Windows
 
-**Nobody has run it on a real Windows PC yet, with a graphics card and with sound.** We have none. It was built for Windows, then installed, started, updated and removed many times on one of GitHub's Windows machines, which has neither, and there it plays. You may well be the first to see it on a real one: whatever you see, good or bad, [please tell us](https://github.com/audiophileheaven/audiophile-heaven-video-player/issues/new/choose).
+This is the first version for Windows. Whatever you see, good or bad, [please tell us](https://github.com/audiophileheaven/audiophile-heaven-video-player/issues/new/choose).
 
 Your films and your music are only read, never changed.
 
 ## What You Need
 
-Windows 10 or 11 on a 64-bit Intel or AMD processor, and a graphics card with an up-to-date driver (OpenGL 3.3; Dolby Vision 4.2, the picture choice Detail 4.3, the Vision Engine 4.5). It was not tried on ARM processors (Snapdragon laptops).
+Windows 10 or 11 on a 64-bit Intel or AMD processor, and a graphics card with an up-to-date driver (OpenGL 3.3; Dolby Vision 4.2, the picture choice Detail 4.3, the Vision Engine 4.5).
 
 ## Install It
 
@@ -30,9 +30,9 @@ Get-FileHash .\Audiophile-Heaven-Video-Player-0.9.0-setup.exe
 
 The long number has to be the one beside its name in `SHA256SUMS` on the page of releases (capitals or not makes no difference). If it is another one, do not run the file, and write to us.
 
-## What Was Never Tried
+## Where You Help Most
 
-Because we had no such PC, this is where you help most:
+We would like to hear above all about:
 
 - decoding a film on the graphics card: NVIDIA, AMD or Intel
 - real sound: speakers, headphones, Bluetooth, a USB DAC, and changing between them

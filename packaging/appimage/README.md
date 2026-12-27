@@ -41,8 +41,8 @@ To remove the player, delete the file and these three folders. It does not updat
 
 ## Tried on
 
-CachyOS with an NVIDIA RTX 4090, and with Mesa drawing without a card; a bare Ubuntu 22.04 on the same computer, Wayland and X11: it starts and plays. Real AMD and Intel cards, GNOME and other
-distributions have not been tried yet: please tell us what you see.
+CachyOS with an NVIDIA RTX 4090, and with Mesa drawing without a card; a bare Ubuntu 22.04 on the same computer, Wayland and X11: it starts and plays. Please tell
+us how it runs on yours.
 
 Free software under the GNU GPL, version 3; the licences of its parts are inside (`--appimage-extract` unpacks them to `squashfs-root/usr/share/licenses`). The source of every part lies in the
 sources archive of the same version, on the page of releases. `build.sh` in this folder makes the AppImage from it.

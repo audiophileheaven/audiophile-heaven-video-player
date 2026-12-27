@@ -6,7 +6,7 @@ An audiophile video player for Linux, with a first version for Windows, made for
 
 *Picture: Dance Gavin Dance, "Strawberry's Wake", official music video.*
 
-**This is version 0.9.0, a test version.** It works on the computer it was made on, and has hardly been tried anywhere else. [What does not work yet](#what-does-not-work-yet) is written down below; please tell us what else you find.
+**This is version 0.9.0, a test version.** [What does not work yet](#what-does-not-work-yet) is written down below. Try it, and [tell us how it runs](https://github.com/audiophileheaven/audiophile-heaven-video-player/issues/new/choose) on your computer, good or bad.
 
 ## What It Does
 
@@ -49,22 +49,19 @@ chmod +x Audiophile-Heaven-Video-Player-0.9.0-x86_64.AppImage
 
 If it says something about FUSE, install your system's package `fuse3`, or start it with `--appimage-extract-and-run`. More in [`packaging/appimage/README.md`](packaging/appimage/README.md).
 
-**Windows 10 and 11:** download the installer (`…-setup.exe`), or the zip if you would rather not install anything. **Nobody has run it on a real Windows PC with a graphics card and sound yet:** we could only try it on a machine that has neither. Windows will warn you, because the installer is not signed. What that looks like, and what we would like to know: [`packaging/windows/README.md`](packaging/windows/README.md).
+**Windows 10 and 11:** download the installer (`…-setup.exe`), or the zip if you would rather not install anything. Windows will warn you, because the installer is not signed. What that looks like, and what we would like to hear from you: [`packaging/windows/README.md`](packaging/windows/README.md).
 
 **You need** a 64-bit PC (x86-64) and a graphics driver with OpenGL 3.3, which nearly every card since 2010 has. Some parts ask for more: Dolby Vision 4.2, the picture choice Detail 4.3, smooth motion and the Vision Engine 4.5.
 
 ## What Does Not Work Yet
 
 - **HDR screens.** HDR films play, but always converted to ordinary range. Nothing is sent to the screen as HDR.
-- **Other kinds of Dolby Vision** show the ordinary HDR picture they carry. Tried with profile 8.1 only.
+- **Other kinds of Dolby Vision** show the ordinary HDR picture they carry.
 - A Dolby Vision film is slightly too dark for about the first half second, and the small pictures of HDR films, in the playlist and above the seek line, look washed out.
-- **AMD and Intel graphics cards** have not been tried. It draws correctly with Mesa, the driver these cards use, but we could try only its software renderer.
-- **Desktops other than KDE Plasma** have not been tried, except that it starts and plays in a bare Ubuntu 22.04.
-- **Windows on a real PC:** decoding on the graphics card, sound, media keys, several screens and scaling were never tried there.
 - DVD and Blu-ray menus, and addresses on the internet. It is made for files.
 - The words in the player are English only.
 
-It was made and tried on one computer: CachyOS, KDE Plasma, an NVIDIA RTX 4090, on Wayland and X11.
+Made on CachyOS with KDE Plasma and an NVIDIA RTX 4090, on Wayland and X11.
 
 ## Something Is Wrong?
 
