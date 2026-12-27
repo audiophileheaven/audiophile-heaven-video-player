@@ -1,0 +1,89 @@
+# Maintainer: Audiophile Heaven <audiophileheavenreviews@gmail.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# makepkg -si                          builds the released version from its tag
+# AH_SOURCE="git+file:///path/to/the/repository#branch=main" makepkg -si     from a copy on your disk
+
+# the names, in one place (the app's own are in app/ah-player/src/brand.rs)
+_slug=audiophile-heaven-video-player
+_appid=com.audiophile_heaven.VideoPlayer
+
+pkgname=${_slug}
+pkgver=0.9.0
+pkgrel=1
+pkgdesc="Video player for films and music videos: Dolby Vision colours, smooth motion, bit-perfect sound (plays with libmpv)"
+arch=('x86_64')
+url="https://github.com/audiophileheaven/${_slug}"
+# (our source: GPL-3.0-or-later; with Slint in it, which offers version 3 only, the program is under version 3)
+license=('GPL-3.0-only' 'MIT' 'LGPL-3.0-or-later' 'OFL-1.1' 'MPL-2.0')
+depends=('mpv' 'libglvnd' 'fontconfig' 'freetype2' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'libx11' 'libxcursor'
+         'libxi' 'libxrandr' 'gcc-libs' 'glibc' 'hicolor-icon-theme'
+         # the visualizers listen through a second, quiet decode
+         'ffmpeg')
+makedepends=('cargo' 'git' 'python')
+# makepkg's LTO adds -flto=auto to CFLAGS; ring's C/asm (TLS for News) then
+# compiles to GCC LTO bytecode that rust-lld cannot link (undefined
+# ring_core_* symbols on CachyOS). Rust does its own LTO.
+options=('!lto')
+optdepends=('noto-fonts-cjk: Japanese, Chinese and Korean titles and subtitles'
+            'xdg-desktop-portal-kde: the KDE open dialog and following the dark/light setting'
+            'nvidia-utils: nvdec hardware decoding on NVIDIA'
+            'libva-mesa-driver: VA-API hardware decoding on AMD'
+            'intel-media-driver: VA-API hardware decoding on Intel')
+# the packages of the time before the first release
+conflicts=("${_slug}-git" 'audiophile-heaven-player-git')
+replaces=("${_slug}-git" 'audiophile-heaven-player-git')
+source=("${_slug}::${AH_SOURCE:-git+$url.git#tag=v$pkgver}")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "${_slug}"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "${_slug}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # no build paths inside the binary (Arch Rust package guidelines)
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/usr/src/cargo --remap-path-prefix=$srcdir=/usr/src/$pkgname"
+  cargo build --frozen --release -p ah-player
+}
+
+check() {
+  cd "${_slug}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --frozen --release -p ah-motion -p ah-comb -p ah-video -p ah-player
+}
+
+package() {
+  cd "${_slug}"
+  install -Dm755 target/release/ah-player "$pkgdir/usr/bin/ah-player"
+  install -Dm644 "packaging/linux/${_appid}.desktop" \
+    "$pkgdir/usr/share/applications/${_appid}.desktop"
+  install -Dm644 "packaging/linux/${_appid}.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/${_appid}.svg"
+  install -d "$pkgdir/usr/share/${_slug}"
+  cp -r --no-preserve=ownership shaders "$pkgdir/usr/share/${_slug}/"
+  # Manrope for plain-text subtitles (libass reads it through sub-fonts-dir)
+  install -Dm644 app/ah-player/ui/fonts/Manrope-wght.ttf \
+    "$pkgdir/usr/share/${_slug}/fonts/Manrope-wght.ttf"
+  # its Bold as a static font: libass cannot pick a weight in a variable font
+  install -Dm644 app/ah-player/ui/fonts/Manrope-Bold.ttf \
+    "$pkgdir/usr/share/${_slug}/fonts/Manrope-Bold.ttf"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 BORROWED.md "$pkgdir/usr/share/licenses/$pkgname/BORROWED.md"
+  install -Dm644 shaders/artcnn/LICENSE "$pkgdir/usr/share/licenses/$pkgname/ArtCNN-LICENSE"
+  install -Dm644 shaders/fsrcnnx/LICENSE "$pkgdir/usr/share/licenses/$pkgname/FSRCNNX-LICENSE"
+  install -Dm644 app/ah-player/ui/fonts/Manrope-OFL.txt "$pkgdir/usr/share/licenses/$pkgname/Manrope-OFL.txt"
+  install -Dm644 app/ah-player/ui/fonts/JetBrainsMono-OFL.txt "$pkgdir/usr/share/licenses/$pkgname/JetBrainsMono-OFL.txt"
+  # the sound analysis behind the visualizers (crates/heaven-vis)
+  install -Dm644 crates/heaven-vis/LICENSE "$pkgdir/usr/share/licenses/$pkgname/heaven-vis-MPL-2.0.txt"
+  # the Rust in the program: every crate with its licence
+  CARGO_NET_OFFLINE=true python3 tools/notices.py "$(rustc -vV | sed -n 's/host: //p')" "$pkgdir/usr/share/licenses/$pkgname/Rust crates.txt" ||
+    echo "(without the file of the crates' licences: this Rust came without its own notices)"
+  # what the player asks of the desktop and the system (crates/ah-platform)
+  install -Dm644 crates/ah-platform/LICENSE "$pkgdir/usr/share/licenses/$pkgname/ah-platform-MPL-2.0.txt"
+}

@@ -1,0 +1,3266 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Audiophile Heaven Video Player: the player window.
+//
+// The video and every frosted-glass panel are drawn underneath by our GL
+// compositor (src/compositor.rs) at the rectangles this file reports in its
+// `out` geometry properties; this file draws only what sits on the glass.
+//
+// Sizes are in design units `d`: d = 1 on a 1920x1080 window at scale 1 and 2
+// at 3840x2160. Every animated value comes from Rust springs
+// (crates/ah-motion); small state changes ease with Ease.settle (zero speed at
+// both ends, nothing snaps). Nothing slides: panels fade in place (as little
+// movement as possible).
+//
+// One meaning for the lighter surface: open or selected. Hover brightens
+// text and glyphs only. Gold: the seek progress, and the peak guard's
+// state while it acts. The player stays dark in every theme.
+
+import "fonts/Manrope-wght.ttf";
+import "fonts/JetBrainsMono-wght.ttf";
+import { Tok, Ease } from "tokens.slint";
+import { OutArrow } from "settings.slint";
+export { Tok }
+export { SettingsWindow, HwChoice } from "settings.slint";
+
+export struct Btn {
+    kind: int,      // icon id
+    hover: float,   // spring 0..1
+    press: float,   // spring 0..1
+    on: bool,       // a true state (bit-perfect, picture processing): glyph stays bright
+    open: bool,     // its panel or menu is open: the lighter plate
+    toggle: bool,   // shuffle, repeat: on = bright with a gold dot, off = dim
+}
+
+export struct ClarityItem {
+    name: string,   // Original, Clean, Detail, Crisp
+    hint: string,   // one plain line
+    algo: string,   // the exact technique, for geeks
+}
+
+// A visualizer's setting, as its panel shows it (vis_ui.rs).
+export struct VisSet {
+    name: string,
+    help: string,
+    value: float,   // 0..1
+    mark: float,    // its default, 0..1
+    text: string,   // the value as written ("150 %", "Off", "Gold")
+    kind: int,      // 0 a slider, 1 a choice, 2 the colour (swatches)
+    options: [string],
+    on: int,        // the choice in use
+    swatches: [color],
+    y: float,       // the More page: its place and height (design units;
+    h: float,       // its help wraps to as many lines as it needs)
+}
+
+export struct RecentItem {
+    title: string,
+    folder: string,
+}
+
+// One review on the start screen: title in its own casing, "IEMs · 24 Nov
+// 2026", the new dot, the photo once it is decoded.
+export struct NewsRow {
+    title: string,
+    meta: string,
+    dot: bool,         // new: fades out on the fall once opened
+    dot-space: bool,   // the line keeps the dot's place for this visit
+    photo: image,
+    has-photo: bool,
+}
+
+export struct InfoRow {
+    label: string,
+    value: string,
+    lit: bool,
+}
+
+// One row of a menu or a panel. Rust lays the rows out (y, h in design
+// units) so the glass underneath has the exact height.
+export struct MenuEntry {
+    label: string,
+    hint: string,      // a key on the right (menus) or a second line (panels)
+    checked: bool,     // toggle on (tick) / radio chosen (lighter row)
+    radio: bool,
+    toggle: bool,      // a switch: menus draw its box, empty when off
+    sub: bool,         // opens a submenu
+    header: bool,      // a group label
+    enabled: bool,
+    kind: int,         // 0 row, 1 group label, 2 status, 3 choice track, 4 separator, 5 title, 6 plain (a single, unchosen fact)
+    y: float,
+    h: float,
+    gold: bool,        // status: the peak guard while it acts
+    ruled: bool,       // a thin rule above this row
+    segs: [string],    // kind 3: the choices
+    seg-on: int,
+}
+
+// One playlist row. Rust sends only the rows in view: folders hold thousands
+// of files.
+export struct PlaylistRow {
+    index: int,        // its place in the whole list
+    title: string,     // the name without quality tag, extension, YouTube id
+    sub: string,       // number, date, size
+    length: string,
+    current: bool,
+    mark: float,       // saved position 0..1, or -1
+    shift: float,      // rows: while a row is dragged, the others glide out of its way (spring)
+    hidden: bool,      // the dragged row's own place: it is drawn lifted instead
+    place: int,        // the row it stands on (its index, or its place among what the search found)
+    chosen: bool,      // the search's: Enter plays it
+    pic: image,        // a frame of it, or its cover (pictures.rs)
+    has-pic: bool,
+    hit-after: string, // the title before what was searched for, and that
+    hit: string,
+}
+
+// Icons: one stroked path plus one filled path, both on a 24-unit grid.
+// Round ends and round corners on every stroke: Slint's defaults were flat
+// ends and mitred corners, whose spikes at sharp tips showed as jaggies.
+component Icon inherits Rectangle {
+    in property <int> kind;
+    in property <color> ink;
+    property <float> k: self.width / 24px;
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.ink;
+        stroke-width: 1.7px * root.k;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        fill: transparent;
+        // 4 volume, 5 subtitles, 6 picture, 8 previous, 9 next, 10 muted,
+        // 11 sound, 12 fullscreen, 13 leave fullscreen, 14 open, 20 pin,
+        // 21 close, 22 shuffle, 23 repeat, 24 tick, 25 playlist,
+        // 26 chapters, 27 search, 28 a menu under it,
+        // 29 pictures, 30 volume at 0 %
+        commands: root.kind == 4 ? "M 4 9.5 L 7.5 9.5 L 12 6 L 12 18 L 7.5 14.5 L 4 14.5 Z M 15.8 9.2 A 4 4 0 0 1 15.8 14.8 M 18.3 6.7 A 7.5 7.5 0 0 1 18.3 17.3"
+            : root.kind == 30 ? "M 4 9.5 L 7.5 9.5 L 12 6 L 12 18 L 7.5 14.5 L 4 14.5 Z"
+            : root.kind == 5 ? "M 6 6 L 18 6 A 2 2 0 0 1 20 8 L 20 16 A 2 2 0 0 1 18 18 L 6 18 A 2 2 0 0 1 4 16 L 4 8 A 2 2 0 0 1 6 6 Z M 7 12.5 L 10.5 12.5 M 12.5 12.5 L 17 12.5 M 7 15 L 14 15"
+            : root.kind == 6 ? "M 12 4 A 8 8 0 1 1 12 20 A 8 8 0 1 1 12 4 Z M 12 7.6 A 4.4 4.4 0 0 0 12 16.4"
+            : root.kind == 8 ? "M 6 5.5 L 6 18.5"
+            : root.kind == 9 ? "M 18 5.5 L 18 18.5"
+            : root.kind == 10 ? "M 4 9.5 L 7.5 9.5 L 12 6 L 12 18 L 7.5 14.5 L 4 14.5 Z M 15.5 9.5 L 20.5 14.5 M 20.5 9.5 L 15.5 14.5"
+            : root.kind == 11 ? "M 5 10 L 5 14 M 8.5 7.5 L 8.5 16.5 M 12 5 L 12 19 M 15.5 8 L 15.5 16 M 19 10 L 19 14"
+            : root.kind == 12 ? "M 4.5 9 L 4.5 4.5 L 9 4.5 M 15 4.5 L 19.5 4.5 L 19.5 9 M 19.5 15 L 19.5 19.5 L 15 19.5 M 9 19.5 L 4.5 19.5 L 4.5 15"
+            : root.kind == 13 ? "M 9 4.5 L 9 9 L 4.5 9 M 15 4.5 L 15 9 L 19.5 9 M 19.5 15 L 15 15 L 15 19.5 M 9 19.5 L 9 15 L 4.5 15"
+            : root.kind == 14 ? "M 3.5 7 L 9.5 7 L 11.5 9 L 20.5 9 L 20.5 19 L 3.5 19 Z"
+            : root.kind == 20 ? "M 9 4.5 L 15 4.5 L 14 10 L 17 13 L 7 13 L 10 10 Z M 12 13 L 12 19.5"
+            : root.kind == 21 ? "M 6.5 6.5 L 17.5 17.5 M 17.5 6.5 L 6.5 17.5"
+            : root.kind == 22 ? "M 4 7 L 7.5 7 C 11.5 7 12.5 17 16.5 17 L 20 17 M 4 17 L 7.5 17 C 9.1 17 10.2 15.4 11.1 13.6 M 13 10.4 C 13.9 8.6 15 7 16.5 7 L 20 7 M 17.5 4.5 L 20 7 L 17.5 9.5 M 17.5 14.5 L 20 17 L 17.5 19.5"
+            : root.kind == 23 ? "M 5 11 L 5 9 A 3 3 0 0 1 8 6 L 19 6 M 16 3 L 19 6 L 16 9 M 19 13 L 19 15 A 3 3 0 0 1 16 18 L 5 18 M 8 21 L 5 18 L 8 15"
+            : root.kind == 24 ? "M 5.5 12.5 L 9.5 16.5 L 18.5 7.5"
+            : root.kind == 25 ? "M 4 6.5 L 20 6.5 M 4 12 L 12 12 M 4 17.5 L 12 17.5 M 15.5 11 L 15.5 18.5 L 21 14.75 Z"
+            : root.kind == 27 ? "M 10.5 4.5 A 6 6 0 1 1 10.5 16.5 A 6 6 0 1 1 10.5 4.5 Z M 15 15 L 19.5 19.5"
+            : root.kind == 28 ? "M 5 9 L 12 16 L 19 9"
+            : root.kind == 29 ? "M 6 5.5 L 18 5.5 A 2 2 0 0 1 20 7.5 L 20 16.5 A 2 2 0 0 1 18 18.5 L 6 18.5 A 2 2 0 0 1 4 16.5 L 4 7.5 A 2 2 0 0 1 6 5.5 Z M 4.5 16 L 9 11.5 L 13 15.5 L 15.5 13 L 19.5 17 M 15.5 9 L 15.6 9"
+            : root.kind == 26 ? "M 12 7 C 10 5.4 7 5 3.8 5.4 L 3.8 17.8 C 7 17.4 10 17.8 12 19.4 C 14 17.8 17 17.4 20.2 17.8 L 20.2 5.4 C 17 5 14 5.4 12 7 Z M 12 7 L 12 19.4"
+            : "";
+    }
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        // play, pause, previous and next: one family, filled with round
+        // corners (a stroke with round joins; each shape inset by half the
+        // stroke, so the outer size is the one drawn before). Previous and
+        // next were outlined with a mitre spike at the 67 degree tip; play
+        // and pause kept sharp corners beside them
+        stroke: root.kind == 0 || root.kind == 1 || root.kind == 8 || root.kind == 9 ? root.ink : transparent;
+        stroke-width: 1.7px * root.k;
+        stroke-line-join: round;
+        fill: root.ink;
+        // 0 play (a triangle centred by weight; inset, the stroke gives back
+        // its size: 8.27 5.2 / 19.47 12 / 8.27 18.8), 1 pause, 6 picture's
+        // half disc, 8 previous, 9 next, 16 more
+        commands: root.kind == 0 ? "M 9.12 6.71 L 17.83 12 L 9.12 17.29 Z"
+            : root.kind == 8 ? "M 18 6 L 9 12 L 18 18 Z"
+            : root.kind == 9 ? "M 6 6 L 15 12 L 6 18 Z"
+            : root.kind == 1 ? "M 8.35 6.35 L 9.65 6.35 L 9.65 17.65 L 8.35 17.65 Z M 14.35 6.35 L 15.65 6.35 L 15.65 17.65 L 14.35 17.65 Z"
+            : root.kind == 6 ? "M 12 7.6 A 4.4 4.4 0 0 1 12 16.4 Z"
+            : root.kind == 16 ? "M 4.9 12 A 1.6 1.6 0 1 1 8.1 12 A 1.6 1.6 0 1 1 4.9 12 Z M 10.4 12 A 1.6 1.6 0 1 1 13.6 12 A 1.6 1.6 0 1 1 10.4 12 Z M 15.9 12 A 1.6 1.6 0 1 1 19.1 12 A 1.6 1.6 0 1 1 15.9 12 Z"
+            : "";
+    }
+}
+
+// A toggle's icon (shuffle, repeat): on = bright with a small gold dot under
+// it, off = dim with no dot, so whether it is on is never a guess. `hover`
+// 0..1 brightens the dim icon a step, never as far as "on".
+component ToggleIcon inherits Rectangle {
+    in property <int> kind;
+    in property <bool> on;
+    in property <float> hover;
+    in property <length> icon;
+    in property <length> dot;
+    in property <length> dot-y;
+    property <float> lit: on ? 1 : 0;
+    animate lit { duration: Tok.ease; easing: Ease.settle; }
+    Icon {
+        kind: root.kind;
+        width: root.icon;
+        height: self.width;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        ink: Tok.text.mix(Tok.muted, root.lit);
+        opacity: 0.55 + 0.25 * root.hover + (0.45 - 0.25 * root.hover) * root.lit;
+    }
+    Rectangle {
+        width: root.dot;
+        height: self.width;
+        x: (root.width - self.width) / 2;
+        y: root.dot-y - self.height / 2;
+        border-radius: self.width / 2;
+        background: Tok.accent;
+        opacity: root.lit;
+        visible: root.lit > 0.001;
+    }
+}
+
+// A bar button: no plate at rest; the lighter plate when its panel is open;
+// the play button is the one light disc with a dark symbol. Hover brightens
+// the glyph and lifts it 6 %; press sinks it (springs from Rust).
+component BarButton inherits Rectangle {
+    in property <Btn> b;
+    in property <int> index;
+    in property <bool> play;
+    in property <length> size;
+    in property <length> catch-w: size;     // a press catches it in this much
+    in property <length> catch-h: size;
+    in property <length> icon;
+    callback hover(int, bool);
+    callback press(int, bool);
+    callback clicked(int);
+    callback alt(int);      // a right-click
+    width: size;
+    height: size;
+    Rectangle {
+        width: root.size * (1 - (1 - Tok.press-plate) * b.press);
+        height: self.width;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: self.width / 2;
+        background: root.play ? rgba(242, 243, 245, 0.92 + 0.06 * b.press) : (b.open ? Tok.sel : Tok.halo.with-alpha(Tok.press-light * b.press));
+        animate background { duration: Tok.ease; easing: Ease.settle; }
+        // hovered: a faint disc, each button its own, so nothing runs after
+        // the pointer
+        if !root.play && !b.open: Rectangle {
+            border-radius: parent.border-radius;
+            background: Tok.halo.with-alpha(0.06 * b.hover);
+        }
+    }
+    if b.toggle: ToggleIcon {
+        width: root.width;
+        height: root.height;
+        kind: b.kind;
+        on: b.on;
+        hover: b.hover;
+        icon: root.icon * (1 + Tok.hover-grow * b.hover) * (1 - (1 - Tok.press-glyph) * b.press);
+        dot: root.icon / 6;
+        dot-y: root.size * 0.82;
+    }
+    if !b.toggle: Icon {
+        kind: b.kind;
+        width: root.icon * (1 + Tok.hover-grow * b.hover) * (1 - (1 - Tok.press-glyph) * b.press);
+        height: self.width;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        ink: root.play ? #14161a : (b.open || b.on ? Tok.text : Tok.soft.mix(Tok.text, 1 - b.hover));
+    }
+    TouchArea {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.catch-w;
+        height: root.catch-h;
+        changed has-hover => { root.hover(root.index, self.has-hover); }
+        changed pressed => { root.press(root.index, self.pressed); }
+        clicked => { root.clicked(root.index); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down { root.alt(root.index); }
+        }
+    }
+}
+
+// Time code in fixed-width cells (Slint has no tabular figures; this keeps
+// the digits from dancing). Click toggles elapsed / remaining.
+component TimeCode inherits Rectangle {
+    in property <[string]> chars;
+    in property <color> ink: Tok.text;
+    in property <float> d;
+    callback clicked();
+    width: row.preferred-width;
+    row := HorizontalLayout {
+        spacing: 0px;
+        for c in chars: Text {
+            text: c;
+            width: (c == ":" ? 6px : (c == "−" ? 11px : 11.5px)) * root.d;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            font-size: 18px * root.d;
+            font-weight: 600;
+            color: ta.has-hover ? Tok.text : root.ink;
+            animate color { duration: ta.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A thin track you can click and drag (volume, strength): neutral fill.
+component Track inherits Rectangle {
+    in property <float> value;
+    in property <bool> enabled: true;
+    in property <bool> knob: false;
+    in property <float> d;
+    in property <float> mark: -1;   // a faint notch (volume: 100 %), 0..1
+    // How far from the line's middle a press still catches it, above and
+    // below. Near its own line only: a press goes to the pointer at once, so
+    // one meant for a neighbour would change this (the volume did, when it lay
+    // under the seek bar). 14 d is nearly the height of the icons.
+    in property <length> up: 14px * root.d;
+    in property <length> down: 14px * root.d;
+    callback set(float, bool);
+    callback reset();
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 5px * root.d;
+        border-radius: self.height / 2;
+        background: Tok.track;
+    }
+    Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        height: 5px * root.d;
+        width: parent.width * clamp(root.value, 0, 1);
+        border-radius: self.height / 2;
+        background: Tok.fill.with-alpha(root.enabled ? 0.85 : 0.30);
+        animate background { duration: Tok.ease; easing: Ease.settle; }
+    }
+    if root.mark >= 0: Rectangle {
+        x: parent.width * root.mark - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: 2px * root.d;
+        height: 11px * root.d;
+        border-radius: self.width / 2;
+        background: Tok.halo.with-alpha(0.45);
+    }
+    if root.knob: Rectangle {
+        width: 15px * root.d;
+        height: self.width;
+        x: parent.width * clamp(root.value, 0, 1) - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        background: root.enabled ? Tok.text : Tok.muted;
+    }
+    // after a double-click, its release sets nothing (it would undo reset)
+    property <bool> held;
+    TouchArea {
+        y: max(0px, parent.height / 2 - root.up);
+        height: min(parent.height, parent.height / 2 + root.down) - self.y;
+        enabled: root.enabled;
+        // (the left button only: a right-click moved it too, before)
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { root.held = false; root.set(clamp(self.mouse-x / self.width, 0, 1), false); }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && !root.held { root.set(clamp(self.mouse-x / self.width, 0, 1), true); }
+        }
+        // (`moved` comes for any button held; `pressed` is the left one's)
+        moved => { if self.pressed && !root.held { root.set(clamp(self.mouse-x / self.width, 0, 1), false); } }
+        double-clicked => { root.held = true; root.reset(); }
+    }
+}
+
+// One Picture choice: name, a plain line, the technique for geeks.
+// An on/off knob at the panels' scale (Settings' own is in its pixels); the
+// line it sits on takes the click.
+component PanelSwitch inherits Rectangle {
+    in property <bool> on;
+    in property <float> d;
+    width: 42px * root.d;
+    height: 24px * root.d;
+    border-radius: self.height / 2;
+    background: root.on ? Tok.fill : Tok.track;
+    animate background { duration: Tok.ease-slow; easing: Ease.settle; }
+    Rectangle {
+        property <float> at: root.on ? 1 : 0;
+        animate at { duration: Tok.ease-slow; easing: Ease.settle; }
+        x: (3px + self.at * 18px) * root.d;
+        y: 3px * root.d;
+        width: 18px * root.d;
+        height: 18px * root.d;
+        border-radius: 9px * root.d;
+        background: root.on ? Tok.window-bg : Tok.muted;
+        animate background { duration: Tok.ease-slow; easing: Ease.settle; }
+    }
+}
+
+component ClarityRow inherits Rectangle {
+    in property <ClarityItem> item;
+    in property <bool> selected;
+    in property <float> d;
+    callback pick();
+    ta := TouchArea { clicked => { root.pick(); } }
+    Rectangle {
+        border-radius: 6px * root.d;
+        background: root.selected ? Tok.sel : Tok.halo.with-alpha(0);
+        animate background { duration: Tok.ease; easing: Ease.settle; }
+    }
+    Text {
+        x: 14px * root.d;
+        y: 10px * root.d;
+        text: root.item.name;
+        color: root.selected || ta.has-hover ? Tok.text : Tok.soft;
+        animate color { duration: ta.has-hover ? Tok.hover-in : Tok.hover-pass; easing: Ease.settle; }
+        font-size: 15.5px * root.d;
+        font-weight: 700;
+    }
+    Text {
+        x: 14px * root.d;
+        y: 33px * root.d;
+        width: parent.width - 28px * root.d;
+        text: root.item.hint;
+        color: Tok.muted;
+        font-size: 13.5px * root.d;
+        overflow: elide;
+    }
+    Text {
+        x: 14px * root.d;
+        y: 55px * root.d;
+        width: parent.width - 28px * root.d;
+        text: root.item.algo;
+        color: Tok.muted;
+        font-family: "JetBrains Mono";
+        font-size: 12px * root.d;
+        overflow: elide;
+    }
+}
+
+// One visualizer setting on a line: its name, then a slider, a choice or
+// the colours, then its value (vis_ui.rs fills them).
+component VisSetRow inherits Rectangle {
+    in property <VisSet> set;
+    in property <float> d;
+    in property <length> name-w;    // design units
+    // greyed: it decides nothing now (the Vision Engine's rows while it is
+    // off; "When a frame is unsure" in anime mode); its choice stays shown
+    in property <bool> enabled: true;
+    // the choice against the panel's right edge (the Vision Engine's rows,
+    // under its switch) rather than after the name
+    in property <bool> to-edge;
+    callback slide(float, bool);
+    callback option(int);
+    callback reset();
+    property <length> x0: 24px * root.d + root.name-w * root.d;
+    property <length> w0: root.width - self.x0 - 100px * root.d;   // (the value: 64 wide, 12 apart)
+    Text {
+        x: 24px * root.d;
+        width: root.name-w * root.d - 8px * root.d;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.set.name;
+        color: root.enabled ? Tok.soft : Tok.muted;
+        animate color { duration: Tok.ease; easing: Ease.settle; }
+        font-size: 14.5px * root.d;
+        font-weight: 700;
+        overflow: elide;
+    }
+    if root.set.kind == 0: Track {
+        x: root.x0;
+        width: root.w0;
+        height: parent.height;
+        d: root.d;
+        knob: true;
+        value: root.set.value;
+        mark: root.set.mark;
+        set(v, fin) => { root.slide(v, fin); }
+        reset => { root.reset(); }
+    }
+    if root.set.kind == 1: Rectangle {
+        x: root.to-edge ? parent.width - 24px * root.d - self.width : root.x0;
+        y: (parent.height - self.height) / 2;
+        width: segs.preferred-width + 6px * root.d;
+        height: 30px * root.d;
+        border-radius: 9px * root.d;
+        background: Tok.quiet;
+        segs := HorizontalLayout {
+            alignment: start;
+            x: 3px * root.d;
+            y: 3px * root.d;
+            height: 24px * root.d;
+            spacing: 2px * root.d;
+            for o[j] in root.set.options: Rectangle {
+                min-width: ot.preferred-width + 22px * root.d;
+                border-radius: 7px * root.d;
+                background: j != root.set.on ? Tok.halo.with-alpha(0) : root.enabled ? Tok.sel : Tok.sel.transparentize(55%);
+                animate background { duration: Tok.ease; easing: Ease.settle; }
+                ot := Text {
+                    text: o;
+                    color: !root.enabled ? Tok.muted : j == root.set.on || ota.has-hover ? Tok.text : Tok.soft;
+                    animate color { duration: ota.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+                    font-size: 13px * root.d;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                ota := TouchArea {
+                    enabled: root.enabled;
+                    mouse-cursor: root.enabled ? pointer : default;
+                    clicked => { root.option(j); }
+                }
+            }
+        }
+    }
+    if root.set.kind == 2: Rectangle {
+        x: root.x0;
+        width: root.w0;
+        height: parent.height;
+        for c[j] in root.set.swatches: Rectangle {
+            x: j * 30px * root.d;
+            y: (parent.height - self.height) / 2;
+            width: 24px * root.d;
+            height: self.width;
+            border-radius: self.width / 2;
+            border-width: (j == root.set.on ? 2px : sa.has-hover ? 1.5px : 0px) * root.d;
+            border-color: j == root.set.on ? Tok.text : Tok.soft;
+            animate border-width, border-color { duration: sa.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+            Rectangle {
+                x: 5px * root.d;
+                y: 5px * root.d;
+                width: parent.width - 10px * root.d;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: c;
+            }
+            sa := TouchArea { mouse-cursor: pointer; clicked => { root.option(j); } }
+        }
+    }
+    Text {
+        x: root.width - 24px * root.d - self.width;
+        width: 90px * root.d;
+        height: parent.height;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+        text: root.set.kind == 1 ? "" : root.set.text;
+        color: Tok.soft;
+        font-size: 14.5px * root.d;
+        font-weight: 700;
+        overflow: elide;
+    }
+}
+
+// Rows of a menu or a panel, placed by Rust (y, h in design units).
+// The ground of a menu or a message that lies over other words (the glass is
+// drawn under all of them).
+component Ground inherits Rectangle {
+    in property <float> d;
+    border-radius: 10px * d;
+    background: #22262c;
+    border-width: 1px;
+    border-color: rgba(255, 255, 255, 0.10);
+    drop-shadow-blur: 24px * d;
+    drop-shadow-offset-y: 8px * d;
+    drop-shadow-color: rgba(0, 0, 0, 0.5);
+}
+
+component EntryList inherits Rectangle {
+    in property <[MenuEntry]> entries;
+    in property <int> open-sub: -1;
+    in property <float> d;
+    in property <bool> menu;        // menus: tick column and keys; panels: wider text
+    // a panel with more rows than room: its title stays, the rows scroll
+    // under it and fade at both ends
+    in property <bool> scrolls;
+    in property <float> scroll;     // design units
+    callback wheel(length);
+    property <length> head: scrolls ? 54px * d : 0px;
+    property <length> foot: scrolls ? 8px * d : 0px;
+    in property <float> hi-y;       // menus: the pointer's row (design units, Rust's spring)
+    in property <float> hi-h;
+    in property <float> hi-a;
+    callback activate(int);
+    callback seg(int, int);
+    callback hover(int);
+    callback hover-row(int);        // the row under the pointer, -1 when none
+    callback between(length, length);   // a click between the rows, from the list's corner
+    // clicks between rows do not reach the video
+    TouchArea {
+        clicked => { root.between(self.mouse-x, self.mouse-y); }
+        scroll-event(e) => {
+            if root.menu { return reject; }
+            root.wheel(e.delta-y);
+            return accept;
+        }
+    }
+    if root.scrolls && root.entries.length > 0 && root.entries[0].kind == 5: Text {
+        x: 24px * root.d;
+        y: 10px * root.d;
+        height: 44px * root.d;
+        vertical-alignment: center;
+        text: root.entries[0].label;
+        color: Tok.text;
+        font-size: 18px * root.d;
+        font-weight: 800;
+    }
+    // where in the list: a thin mark at the right edge, while it scrolls
+    if root.scrolls: Rectangle {
+        property <length> run: root.height - root.head - root.foot;
+        property <float> all: root.entries.length > 0 ? root.entries[root.entries.length - 1].y + root.entries[root.entries.length - 1].h - 52 : 1;
+        x: parent.width - 7px * root.d;
+        width: 3px * root.d;
+        height: self.run * min(1, self.run / (self.all * 1px * root.d));
+        y: root.head + (self.run - self.height) * clamp(root.scroll * 1px * root.d / max(1px, self.all * 1px * root.d - self.run), 0, 1);
+        border-radius: self.width / 2;
+        background: Tok.track;
+    }
+    // menus: one highlight under the pointer's row, gliding from row to row
+    // on the spring
+    if root.menu: Rectangle {
+        x: 6px * root.d;
+        y: root.hi-y * 1px * root.d;
+        width: parent.width - 12px * root.d;
+        height: root.hi-h * 1px * root.d;
+        border-radius: 6px * root.d;
+        background: Tok.sel;
+        opacity: root.hi-a;
+    }
+    Rectangle {
+        y: root.head;
+        width: parent.width;
+        height: parent.height - root.head - root.foot;
+        clip: root.scrolls;
+        for e[i] in root.entries: Rectangle {
+            x: (root.menu ? 6px : 10px) * root.d;
+            y: (e.y - root.scroll) * 1px * root.d - root.head;
+            // (whole where all show; else fading over the last half row)
+            opacity: !root.scrolls ? 1 : clamp((self.y + self.height) / (26px * root.d), 0, 1) * clamp((parent.height - self.y) / (26px * root.d), 0, 1);
+            width: parent.width - 2 * self.x;
+            height: e.h * 1px * root.d;
+            property <bool> live: (e.kind == 0 || e.kind == 7) && e.enabled;
+            property <length> tx: (root.menu ? 38px : 14px) * root.d;
+            if e.ruled: Rectangle {
+                x: 0px;
+                y: -1px * root.d;
+                width: parent.width;
+                height: 1px * root.d;
+                background: Tok.line;
+            }
+            // chosen (radio) or open (submenu): the lighter surface
+            Rectangle {
+                visible: e.kind == 0;
+                border-radius: 6px * root.d;
+                background: e.sub && i == root.open-sub ? Tok.sel : Tok.halo.with-alpha(0);
+                animate background { duration: Tok.ease; easing: Ease.settle; }
+            }
+            ta := TouchArea {
+                enabled: parent.live;
+                changed has-hover => {
+                    if self.has-hover { root.hover(i); }
+                    root.hover-row(self.has-hover ? i : -1);
+                }
+                clicked => { root.activate(i); }
+            }
+            // menus: a tick for the chosen one of a group, as in a media
+            // player's menu (no checkboxes)
+            if root.menu && e.kind == 0 && e.radio && e.checked: Icon {
+                kind: 24;
+                x: 10px * root.d;
+                y: (parent.height - self.height) / 2;
+                width: 18px * root.d;
+                height: self.width;
+                ink: e.enabled ? Tok.text : Tok.muted.with-alpha(0.5);
+            }
+            // a switch that is on says so quietly on the right, like a value;
+            // off, nothing
+            if root.menu && e.kind == 0 && e.toggle && e.checked: Text {
+                x: parent.width - (e.hint != "" ? 160px : 96px) * root.d;
+                width: (e.hint != "" ? 64px : 84px) * root.d;
+                height: parent.height;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                text: "On";
+                color: e.enabled ? Tok.muted : Tok.muted.with-alpha(0.5);
+                font-size: 13px * root.d;
+                font-weight: 600;
+            }
+            // a chapter: its number (gold for the one playing), name and start
+            if e.kind == 7: Text {
+                x: parent.tx;
+                width: 30px * root.d;
+                height: parent.height;
+                vertical-alignment: center;
+                text: e.seg-on;
+                color: e.checked ? Tok.accent : Tok.muted;
+                animate color { duration: Tok.ease; easing: Ease.settle; }
+                font-size: 14px * root.d;
+                font-weight: 700;
+            }
+            if e.kind == 7: Text {
+                x: parent.tx + 36px * root.d;
+                width: parent.width - parent.tx - 128px * root.d;
+                height: parent.height;
+                vertical-alignment: center;
+                text: e.label;
+                color: e.checked || ta.has-hover ? Tok.text : Tok.soft;
+                animate color { duration: ta.has-hover ? Tok.hover-in : Tok.hover-pass; easing: Ease.settle; }
+                font-size: 15.5px * root.d;
+                font-weight: 700;
+                overflow: elide;
+            }
+            if e.kind == 7: Text {
+                x: parent.width - 88px * root.d;
+                width: 74px * root.d;
+                height: parent.height;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                text: e.hint;
+                color: Tok.muted;
+                font-size: 14px * root.d;
+                font-weight: 600;
+            }
+            // a row, a plain fact
+            if e.kind == 0 || e.kind == 6: Text {
+                x: parent.tx;
+                y: e.hint != "" && !root.menu ? 10px * root.d : 0px;
+                width: parent.width - parent.tx - (root.menu ? (e.sub && e.hint != "" ? 150px : e.toggle && e.checked && e.hint != "" ? 160px : e.hint != "" || e.sub || (e.toggle && e.checked) ? 96px : 14px) : 14px) * root.d;
+                height: e.hint != "" && !root.menu ? 21px * root.d : parent.height;
+                vertical-alignment: center;
+                text: e.label;
+                color: e.kind == 6 ? Tok.text : !e.enabled ? Tok.muted.with-alpha(0.5) : ((e.radio && e.checked) || ta.has-hover || (e.sub && i == root.open-sub) ? Tok.text : Tok.soft);
+                animate color { duration: ta.has-hover ? Tok.hover-in : Tok.hover-pass; easing: Ease.settle; }
+                font-size: (root.menu ? 14.5px : 15.5px) * root.d;
+                font-weight: root.menu ? 600 : 700;
+                overflow: elide;
+            }
+            if (e.kind == 0 || e.kind == 6) && e.hint != "" && !root.menu: Text {
+                x: parent.tx;
+                y: 33px * root.d;
+                width: parent.width - parent.tx - 14px * root.d;
+                text: e.hint;
+                color: Tok.muted;
+                font-size: 13.5px * root.d;
+                overflow: elide;
+            }
+            if e.kind == 0 && root.menu: Text {
+                x: parent.width - 96px * root.d;
+                width: 84px * root.d;
+                height: parent.height;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                text: e.sub ? "›" : e.hint;
+                color: e.enabled ? Tok.muted : Tok.muted.with-alpha(0.5);
+                font-size: (e.sub ? 17px : 13px) * root.d;
+                font-weight: 700;
+            }
+            // a submenu's current value, before its arrow
+            if e.kind == 0 && root.menu && e.sub && e.hint != "": Text {
+                x: parent.width - 150px * root.d;
+                width: 122px * root.d;
+                height: parent.height;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                text: e.hint;
+                color: Tok.muted;
+                font-size: 13px * root.d;
+                font-weight: 600;
+                overflow: elide;
+            }
+            // a group label
+            if e.kind == 1: Text {
+                x: 14px * root.d;
+                y: e.ruled ? 6px * root.d : 0px;
+                height: parent.height - self.y;
+                vertical-alignment: center;
+                text: e.label;
+                color: Tok.muted;
+                font-size: 13px * root.d;
+                font-weight: 700;
+            }
+            // the panel's one-word title
+            if e.kind == 5: Text {
+                x: 14px * root.d;
+                height: parent.height;
+                vertical-alignment: center;
+                text: e.label;
+                color: Tok.text;
+                font-size: 18px * root.d;
+                font-weight: 800;
+            }
+            // a status line: what is happening to the sound right now
+            if e.kind == 2: Text {
+                x: 14px * root.d;
+                y: 12px * root.d;
+                width: parent.width - 28px * root.d;
+                text: e.label;
+                color: e.gold ? Tok.accent : Tok.text;
+                animate color { duration: Tok.ease; easing: Ease.settle; }
+                font-size: 15px * root.d;
+                font-weight: 700;
+                overflow: elide;
+            }
+            if e.kind == 2: Text {
+                x: 14px * root.d;
+                y: 34px * root.d;
+                width: parent.width - 28px * root.d;
+                height: parent.height - self.y;
+                text: e.hint;
+                color: Tok.muted;
+                font-size: 13.5px * root.d;
+                wrap: word-wrap;
+            }
+            // a separator
+            if e.kind == 4: Rectangle {
+                x: 4px * root.d;
+                y: parent.height / 2;
+                width: parent.width - 8px * root.d;
+                height: 1px * root.d;
+                background: Tok.line;
+            }
+            // a choice track: one quiet track, the choice in use lighter (a
+            // delay: its value between − and +, its hint on a second line)
+            if e.kind == 3: Text {
+                x: 14px * root.d;
+                y: e.hint != "" ? 8px * root.d : 0px;
+                height: e.hint != "" ? 36px * root.d : parent.height;
+                vertical-alignment: center;
+                text: e.label;
+                color: Tok.soft;
+                font-size: 14.5px * root.d;
+                font-weight: 700;
+            }
+            if e.kind == 3 && e.hint != "": Text {
+                x: 14px * root.d;
+                y: 50px * root.d;
+                width: parent.width - 28px * root.d;
+                text: e.hint;
+                color: Tok.muted;
+                font-size: 13.5px * root.d;
+                overflow: elide;
+            }
+            if e.kind == 3: Rectangle {
+                property <int> entry: i;
+                x: parent.width - self.width;
+                y: e.hint != "" ? 8px * root.d : (parent.height - self.height) / 2;
+                width: segs.preferred-width + 6px * root.d;
+                height: 36px * root.d;
+                border-radius: 10px * root.d;
+                background: Tok.quiet;
+                segs := HorizontalLayout {
+                    alignment: start;
+                    x: 3px * root.d;
+                    y: 3px * root.d;
+                    height: 30px * root.d;
+                    spacing: 2px * root.d;
+                    for s[j] in e.segs: Rectangle {
+                        // (a delay's value keeps its width as it changes)
+                        min-width: e.toggle && j == 1 ? 96px * root.d : st.preferred-width + (e.toggle ? 22px : 28px) * root.d;
+                        border-radius: 8px * root.d;
+                        background: j == e.seg-on ? Tok.sel : Tok.halo.with-alpha(0);
+                        animate background { duration: Tok.ease; easing: Ease.settle; }
+                        st := Text {
+                            text: s;
+                            color: j == e.seg-on || sta.has-hover ? Tok.text : Tok.soft;
+                            animate color { duration: sta.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+                            font-size: (e.toggle && j != 1 ? 18px : 14px) * root.d;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        sta := TouchArea { clicked => { root.seg(i, j); } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// One review on the start screen: photo, title in two lines at most, kind and
+// date. Hover brightens the title and fades in "Read review ↗" (no surface);
+// press sinks to 97 % and lightens 4 %, then springs back; the browser opens
+// at the click, not after the motion.
+component NewsRowView inherits Rectangle {
+    in property <NewsRow> r;
+    in property <float> d;
+    in property <bool> live: true;     // answers the pointer
+    callback clicked();
+    property <bool> hot: ta.has-hover && root.live;
+    border-radius: 8px * root.d;
+    background: Tok.halo.with-alpha(ta.pressed ? Tok.press-light : 0);
+    animate background { duration: ta.pressed ? Tok.ease-fast : Tok.release; easing: Ease.settle; }
+    transform-scale-x: ta.pressed ? Tok.press-plate * 100% : 100%;
+    transform-scale-y: ta.pressed ? Tok.press-plate * 100% : 100%;
+    animate transform-scale-x, transform-scale-y { duration: ta.pressed ? Tok.ease-fast : Tok.release; easing: Ease.settle; }
+    ta := TouchArea {
+        enabled: root.live;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    // the photo's place is a quiet surface until it is decoded; then the
+    // photo dissolves in (0.25 s on the house curve)
+    Rectangle {
+        x: 12px * root.d;
+        y: 8px * root.d;
+        width: 112px * root.d;
+        height: 63px * root.d;
+        border-radius: 6px * root.d;
+        background: Tok.quiet;
+        clip: true;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.r.photo;
+            image-fit: cover;
+            opacity: root.r.has-photo ? 1 : 0;
+            animate opacity { duration: 250ms; easing: Ease.settle; }
+        }
+    }
+    Text {
+        x: 140px * root.d;
+        y: 8px * root.d;
+        width: 320px * root.d;
+        height: 40px * root.d;
+        text: root.r.title;
+        color: root.hot ? Tok.text : Tok.soft;
+        animate color { duration: root.hot ? Tok.hover-in : Tok.hover-pass; easing: Ease.settle; }
+        font-size: 14.5px * root.d;
+        font-weight: 600;
+        wrap: word-wrap;
+        overflow: elide;
+        vertical-alignment: top;
+    }
+    // new: the only gold here, in both themes (the player stays dark); it
+    // fades out on the fall, never blinks off
+    Rectangle {
+        x: 140px * root.d;
+        y: 59.5px * root.d;
+        width: 6px * root.d;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #ffd47a;
+        opacity: root.r.dot ? 1 : 0;
+        animate opacity { duration: 250ms; easing: cubic-bezier(0.4, 0, 1, 1); }
+    }
+    Text {
+        x: (root.r.dot-space ? 154px : 140px) * root.d;
+        y: 54px * root.d;
+        width: (root.r.dot-space ? 306px : 320px) * root.d;
+        height: 17px * root.d;
+        vertical-alignment: center;
+        text: root.r.meta;
+        color: Tok.muted;
+        font-size: 12.5px * root.d;
+        overflow: elide;
+    }
+    // "Read review ↗" at the end of the line: fades in, never slides
+    Rectangle {
+        property <length> w: rr.preferred-width + 17px * root.d;
+        x: 460px * root.d - self.w;
+        y: 54px * root.d;
+        width: self.w;
+        height: 17px * root.d;
+        opacity: root.hot ? 1 : 0;
+        animate opacity { duration: root.hot ? Tok.hover-in : Tok.hover-pass; easing: Ease.settle; }
+        rr := Text {
+            x: 0px;
+            height: parent.height;
+            vertical-alignment: center;
+            text: "Read review";
+            color: Tok.text;
+            font-size: 12.5px * root.d;
+            font-weight: 700;
+        }
+        OutArrow {
+            x: rr.preferred-width + 4px * root.d;
+            y: (parent.height - self.height) / 2;
+            width: 13px * root.d;
+            height: self.width;
+            ink: Tok.text;
+        }
+    }
+}
+
+// "?" beside "Latest Reviews": the why opens in place (the settings help's
+// grow and fold).
+component NewsQ inherits Rectangle {
+    in property <bool> open;
+    in property <float> d;
+    callback clicked();
+    width: 19px * root.d;
+    height: self.width;
+    border-radius: self.width / 2;
+    background: root.open ? Tok.sel : Tok.quiet;
+    animate background { duration: Tok.ease; easing: Ease.settle; }
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: "?";
+        color: root.open || qa.has-hover ? Tok.text : Tok.muted;
+        animate color { duration: qa.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+        font-size: 11.5px * root.d;
+        font-weight: 800;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    qa := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A quiet button on the announcement card (40 px, corners 10, ↗ = your
+// browser). Press sinks and lightens; release springs back.
+component AnnButton inherits Rectangle {
+    in property <string> text;
+    in property <float> d;
+    callback clicked();
+    width: label.preferred-width + 54px * root.d;
+    height: 40px * root.d;
+    border-radius: 10px * root.d;
+    background: Tok.halo.with-alpha(0.05 + (ta.pressed ? Tok.press-light : 0));
+    animate background { duration: ta.pressed ? Tok.ease-fast : Tok.release; easing: Ease.settle; }
+    transform-scale-x: ta.pressed ? Tok.press-plate * 100% : 100%;
+    transform-scale-y: ta.pressed ? Tok.press-plate * 100% : 100%;
+    animate transform-scale-x, transform-scale-y { duration: ta.pressed ? Tok.ease-fast : Tok.release; easing: Ease.settle; }
+    label := Text {
+        x: 18px * root.d;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.text;
+        color: Tok.text;
+        font-size: 14.5px * root.d;
+        font-weight: 700;
+    }
+    OutArrow {
+        x: 18px * root.d + label.preferred-width + 6px * root.d;
+        y: (parent.height - self.height) / 2;
+        width: 14px * root.d;
+        height: self.width;
+        ink: ta.has-hover ? Tok.text : Tok.soft;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PlayerWindow inherits Window {
+    title: root.media-title == "" ? Tok.app-name : root.media-title;
+    background: #000000;   // the video area stays dark in every theme
+    min-width: 360px;
+    min-height: 220px;
+    default-font-family: "Manrope";
+    default-font-size: 14px;
+    in property <bool> on-top: false;
+    always-on-top: on-top;
+    forward-focus: keys;
+
+    // ---- state from Rust ----
+    in property <bool> has-file;
+    in property <string> media-title;
+    in property <string> playlist-pos;
+    in property <[string]> time-chars;
+    in property <[string]> duration-chars;
+    in property <float> progress;          // displayed (spring-smoothed) 0..1
+    in property <[float]> chapter-marks;   // 0..1 positions
+    in property <bool> has-chapters;       // chapters.rs: its button shows
+    // a song's seek line is its waveform (wave.rs)
+    in property <bool> wave-on;
+    in property <[float]> wave;
+    // the part that loops (part.rs): its ends on the seek bar, 0..1
+    in property <float> part-a;
+    in property <float> part-b;
+    in property <bool> part-a-on;
+    in property <bool> part-b-on;
+    in property <float> reveal-bottom;     // control bar 0..1 (spring in, fall out)
+    in property <float> reveal-title;      // the title, top left (its own zone)
+    in property <float> reveal-card;       // the information card, top right (its own zone)
+    in property <bool> card-pinned;        // the card's pin (the setting "Pinned")
+    in property <bool> cursor-hidden;
+    in property <float> seek-hover;        // 0..1 spring
+    in property <float> seek-hover-pos;    // 0..1, follows the pointer on a spring
+    in property <string> thumb-time;
+    in property <string> thumb-chapter;
+    in property <float> thumb-show;        // thumbnail opacity 0..1
+    in property <length> thumb-w: 0px;
+    in property <length> thumb-h: 0px;
+    in property <[Btn]> buttons;
+    in property <float> volume-frac;
+    in property <string> volume-text;      // the number, or "Muted"; kept while the level is set elsewhere
+    in property <string> volume-word;      // where it is set then: "Bit-perfect", "Receiver"
+    in property <float> volume-mark: -1;   // 100 % on the slider (0..1)
+    in property <bool> volume-home;        // at exactly 100 %: no gain from us
+    in property <bool> volume-locked;      // bit-perfect: the DAC sets the level
+    in property <[InfoRow]> info;
+    in property <string> toast-text;
+    in property <float> toast;
+    in property <length> toast-hold-x: -1px;   // the same toast with another value: its place (Rust), else -1
+    in property <length> toast-hold-w;         // and its width at least
+    in property <float> clarity-panel;     // 0..1
+    in property <int> clarity-index;
+    in property <[ClarityItem]> clarity-items;
+    in property <float> clarity-strength;
+    in property <bool> clarity-strength-on;
+    in property <bool> has-picture;        // the file has video
+    in property <bool> engine-on;          // the Vision Engine
+    // its everyday choices under the switch, for quick access: Anime mode,
+    // When a frame is unsure, Smoothness; greyed when they decide nothing
+    in property <[VisSet]> engine-sets;
+    in property <[bool]> engine-sets-on;
+    callback engine-option(int, int);
+    in property <string> engine-name;
+    in property <string> engine-state;     // what it is doing now
+    in property <float> audio-panel;
+    in property <[MenuEntry]> audio-entries;
+    in property <float> audio-h: 300;      // design units, laid out by Rust
+    in property <float> audio-scroll;      // design units: rows beyond the window's room (Rust's spring)
+    callback audio-wheel(length);
+    in property <float> menu;
+    in property <[MenuEntry]> menu-entries;
+    in property <float> menu-h-d: 200;     // design units
+    in property <length> menu-at-x;
+    in property <length> menu-at-y;
+    in property <float> submenu;
+    in property <[MenuEntry]> sub-entries;
+    in property <float> sub-h-d: 100;
+    in property <int> menu-open-sub: -1;
+    in property <float> menu-open-y: 0;    // design units: the open row's top in the menu
+    in property <float> playlist-panel;
+    in property <bool> playlist-pinned;
+    in property <[PlaylistRow]> playlist-rows;      // the rows in view, and one more on each side
+    in property <float> playlist-first;              // the row at the list's top, in rows (a spring in Rust)
+    in property <float> playlist-max-first;          // the last `first` there is (the scroll mark)
+    in property <bool> playlist-dragging;
+    in property <PlaylistRow> playlist-lifted;        // the dragged row
+    in property <bool> playlist-lifting;              // the lifted copy shows (a drag, then its landing)
+    in property <float> playlist-lift;                // its raised surface 0..1 (spring)
+    in property <float> playlist-lift-y;              // where it floats, in rows (spring to the slot it lands in)
+    in property <int> playlist-order;
+    in property <bool> shuffle-on;
+    in property <string> playlist-head;
+    in property <string> playlist-count;
+    in property <bool> paused;
+    in property <[RecentItem]> recent;
+    in property <float> start-show: 1;
+    in property <float> title-flash;       // the new file's name, briefly
+    in property <int> tip-index: -1;       // hovered bar button with a tooltip
+    in property <float> tip;               // tooltip 0..1 (springs in after a dwell)
+    in property <string> tip-name;
+    in property <string> tip-keys;         // the key (bold), shown first
+    in property <string> tip-hint;         // the words after it
+    in property <bool> menu-above;         // the menu opens above the More button
+    in property <int> audio-anchor: 6;     // bar button the panel sits above
+    in property <string> audio-title: "Sound";
+    in property <bool> repeat-on: true;
+    in property <float> resume-show;       // "Resumed at …" next to the title
+    in property <bool> resume-room;        // this file was resumed: the chip's room is kept for the whole file
+    in property <bool> card-off;           // the information card is off (its zone is not reserved)
+    in property <bool> menu-solid;         // it stands over the playlist (the Sort control's)
+    in property <bool> menu-pl;            // the playlist was open when the menu opened
+    in property <bool> panel-pl;           // the playlist was open when the bar panel opened
+    in property <string> resume-at;
+    // News from Audiophile Heaven and the announcement card
+    in property <[NewsRow]> news-rows;     // the start screen's reviews
+    in property <[NewsRow]> news-old;      // the list a newer one replaces
+    in property <float> news-swap: 1;      // 0 the old list .. 1 the new (cross-dissolve)
+    in property <int> news-count;          // rows chosen when the start screen appeared
+    in property <float> news-open;         // the card's width, 560 .. 1056 (spring)
+    in property <float> news-alpha;        // the news half's opacity
+    in property <string> news-host;        // "audiophile-heaven.com"
+    in property <bool> news-why;           // the why, open in place
+    in property <string> why-text;
+    in property <float> ann-show;           // the card: in on the spring, out on the fall
+    in property <float> ann-dim;            // the start screen behind it, dimmed to 45 %
+    in property <bool> ann-leaving;
+    in property <image> ann-art;
+    in property <string> ann-title;
+    in property <string> ann-text;
+    in property <[string]> ann-links;
+
+    // ---- geometry Rust reads to draw the glass underneath ----
+    out property <float> u: Tok.u;
+    out property <float> d: u / 1.2;                    // design unit: 1 at 1920x1080
+    out property <length> edge: 28px * d;
+    out property <length> bs: 62px * d;                 // bar button
+    // The bar. Its first row: the time, the seek line, the end time, the
+    // speaker, the volume's line and its number, all on one line 31 d from the
+    // top. Its second: the buttons, 62 d high, from 62 d down. So a hand may
+    // miss the seek line or the volume by 31 d up or down before it meets
+    // anything else.
+    out property <length> bar-w: min(root.width - 2 * edge, 1282px * d);
+    out property <length> bar-h: 141px * d;
+    out property <length> bar-x: (root.width - bar-w) / 2;
+    out property <length> bar-y: root.height - bar-h - edge;
+    out property <length> line-y: bar-y + 31px * d;     // the first row's middle
+    out property <length> bar-strip: 10px * d;          // over the bar's top edge: a press there does nothing
+    out property <length> row-y: bar-y + 62px * d;
+    // The volume beside the seek line. Where the window is small its number
+    // goes first (the seek line would be under 600 px), then its line (under
+    // 400); the speaker always stays, in the same place. Each comes and goes
+    // on a curve, and the seek line, the end time and the speaker glide.
+    property <float> vol-num: bar-w - 474px * d >= 600px ? 1 : 0;       // 474: both times, and all of the volume
+    property <float> vol-line: bar-w - 416px * d >= 400px ? 1 : 0;
+    animate vol-num, vol-line { duration: 250ms; easing: Ease.settle; }
+    property <length> vol-room: (47px + 121px * vol-line + 58px * vol-num) * d;
+    property <length> speaker-x: bar-x + bar-w - 25px * d - vol-room;
+    out property <length> vol-x: speaker-x + 44px * d;
+    out property <length> vol-w: 110px * d * vol-line;
+    // The buttons' row, when it gets tight: shuffle and repeat go first, then
+    // the playlist's (L and the menu open it). (A file with chapters has one
+    // button more.)
+    property <length> bar-more: has-chapters ? 54px * d : 0px;
+    property <bool> bar-tight: bar-w < 740px * d + bar-more;
+    // the right column: information and playlist share one width and edge
+    out property <length> col-w: min(560px * d, root.width * 0.42);
+    out property <length> chip-w: col-w;
+    out property <length> chip-h: 172px * d;            // always five lines' height: the list and the menus hang from it
+    property <length> info-row: 145px * d / max(5, info.length);   // (a sixth line, for an interlaced video: they sit closer)
+    out property <length> chip-x: root.width - chip-w - edge;
+    out property <length> chip-y: edge;
+    out property <length> title-h: 64px * d;
+    out property <length> title-x: edge;
+    out property <length> title-y: edge;
+    // fixed for the whole file: the chip's room is kept while a resumed file
+    // plays, not only while the chip shows
+    property <length> title-max: chip-x - 20px * d - edge - (resume-room ? rs-w + 20px * d : 0px);
+    out property <length> title-w: min(title-text.preferred-width + count-text.preferred-width + 64px * d, title-max);
+    out property <length> rs-w: rs-row.preferred-width + 48px * d;
+    out property <length> rs-h: 64px * d;
+    out property <length> rs-x: title-x + title-w + 20px * d;
+    out property <length> rs-y: edge;
+    out property <length> toast-w: min(max(toast-label.preferred-width + 48px * d, toast-hold-w), root.width - 48px);
+    out property <length> toast-h: 50px * d;
+    // (a tall panel in its way: beside it, as far as the panel is in)
+    property <length> toast-mid: (root.width - toast-w) / 2;
+    pure function toast-left(x: length, y: length, in: float) -> length {
+        return in > 0.001 && y < toast-y + toast-h && x < toast-mid + toast-w + 20px * d && x - 20px * d - toast-w >= 8px
+            ? toast-mid + (x - 20px * d - toast-w - toast-mid) * clamp(in, 0, 1) : toast-mid;
+    }
+    out property <length> toast-x: toast-hold-x >= 0px ? toast-hold-x : min(toast-left(ap-x, ap-y, audio-panel), min(toast-left(cp-x, cp-y, clarity-panel), toast-left(pl-x, pl-y, playlist-panel)));
+    // (a long one has no room beside it: over it, on a ground of its own)
+    property <float> toast-over: max(meets(toast-x, toast-y, toast-w, toast-h, ap-x, ap-y, ap-w, ap-h) ? audio-panel : 0,
+        meets(toast-x, toast-y, toast-w, toast-h, cp-x, cp-y, cp-w, cp-h) ? clarity-panel : 0,
+        meets(toast-x, toast-y, toast-w, toast-h, pl-x, pl-y, pl-w, pl-h) ? playlist-panel : 0,
+        !card-off && meets(toast-x, toast-y, toast-w, toast-h, chip-x, chip-y, chip-w, chip-h) ? reveal-card : 0);
+    // (under the title and "Resumed at", which are taller than a tenth of a
+    // small window)
+    out property <length> toast-y: max(root.height * 0.10, title-y + title-h + 10px * d);
+    // panels: 440 wide, centred above their button inside the bar's width,
+    // ending 20 px before the playlist when it was open as the panel
+    // opened. The playlist's state is frozen at that moment, so its coming or
+    // going never moves an open panel, and a closed playlist leaves the panel
+    // over its button
+    pure function place(centre: length, w: length, pl: bool) -> length {
+        return min(clamp(centre - w / 2, bar-x, bar-x + bar-w - w), pl ? pl-x - 20px * d - w : root.width);
+    }
+    // the Picture panel's own design unit: d, smaller in a window too short
+    // for the whole panel (in an 800x450 window its last row fell below the
+    // window's edge). Rust sets the fit from the window's size (read here, the
+    // window's height stalled every frame)
+    in property <float> cp-fit: 100;
+    out property <float> cpd: vis-mode ? d : min(d, cp-fit);
+    out property <length> cp-strength-y: (54px + clarity-items.length * 81px + 8px) * cpd;
+    // the Vision Engine's part, under Strength (here too, so that nobody has
+    // to right-click for it)
+    out property <length> cp-engine-y: cp-strength-y + 60px * cpd;
+    // its choices, a row of 44 each under the status line
+    out property <length> cp-engine-sets-y: cp-engine-y + 70px * cpd;
+    in property <bool> vis-mode;            // the Picture panel is the visualizer's (no picture)
+    in property <int> vis-page;             // 0: which one; 1: all of its settings
+    in property <int> vis-index;
+    in property <bool> vis-changed;         // something is not at its default
+    in property <string> vis-title;
+    in property <[ClarityItem]> vis-items;
+    in property <[VisSet]> vis-sets;
+    callback vis-pick(int);
+    callback vis-slide(int, float, bool);
+    callback vis-option(int, int);
+    callback vis-default(int);
+    callback vis-page-to(int);
+    callback vis-reset();
+    property <length> vis-sets-y: (54px + vis-items.length * 62px + 14px) * d;
+    // (the page with every setting is a little wider: its names are longer)
+    out property <length> cp-w: vis-mode ? (vis-page == 1 ? 480px * d : 440px * d) : 440px * cpd;
+    in property <float> vis-sets-h;         // the More page's rows, together (design units)
+    // (a short window: the More page scrolls)
+    property <length> vis-more-h: min((66px + vis-sets-h * 1px + 62px) * d, bar-y - 28px * d);
+    out property <length> cp-h: !vis-mode ? (has-picture ? cp-engine-sets-y + (engine-sets.length * 44px + 14px) * cpd : cp-engine-y - 8px * cpd)
+        : vis-page == 0 ? vis-sets-y + (2 * 44px + 60px) * d
+        : vis-more-h;
+    out property <length> cp-x: place(btn-x(4) + bs / 2, cp-w, panel-pl);
+    // above the bar; a window too small for that keeps the whole panel in
+    // it, over the bar's top (else the top rows were cut off)
+    out property <length> cp-y: max(8px, bar-y - 20px * d - cp-h);
+    // The visualizer's panel as it glides from one page's size to the other:
+    // the panel and its glass (main.rs) both follow these, so they move as one.
+    out property <length> vp-x: cp-x;
+    out property <length> vp-y: cp-y;
+    out property <length> vp-w: cp-w;
+    out property <length> vp-h: cp-h;
+    // (only once it is open: opened on another page, it is that size at once)
+    animate vp-x, vp-y, vp-w, vp-h { duration: clarity-panel > 0.9 ? Tok.ease : 0ms; easing: Ease.settle; }
+    // (a chapter's name is long: "Artist - Song (Someone's Edit)")
+    // (and never into the open playlist, nor off the window's left)
+    out property <length> ap-w: audio-anchor == 12 ? min(620px * d, (panel-pl ? pl-x - 20px * d : root.width - edge) - edge) : 440px * d;
+    // as tall as its rows, up to the room above the bar: then they scroll
+    property <length> ap-full: audio-h * 1px * d;
+    property <length> ap-room: bar-y - 20px * d - (card-pinned ? band-top : 20px * d);
+    out property <length> ap-h: min(ap-full, ap-small ? (ap-cramped ? root.height - 16px : bar-y - 20px * d - 8px) : ap-room);
+    out property <length> ap-x: place(btn-x(audio-anchor) + bs / 2, ap-w, panel-pl);
+    out property <length> ap-y: max(8px, bar-y - 20px * d - ap-h);
+    // (a menu longer than the window is drawn smaller, whole: its own unit)
+    out property <float> menu-d: min(d, (root.height - 16px) / (max(1, menu-h-d) * 1px));
+    out property <float> sub-d: min(menu-d, (root.height - 16px) / (max(1, sub-h-d) * 1px));
+    out property <length> menu-w: 300px * menu-d;
+    out property <length> menu-h: menu-h-d * 1px * menu-d;
+    // (a More menu that has to cover the bar stands beside its button, so a
+    // second press closes it)
+    out property <length> menu-x: more-cramped ? max(8px, min(btn-x(7) - 8px * d, menu-pl ? pl-x - 20px * d : root.width) - menu-w)
+        : menu-above ? place(btn-x(7) + bs / 2, menu-w, menu-pl)
+        : min(clamp(menu-at-x, 8px, root.width - menu-w - 8px), menu-pl ? pl-x - 20px * d - menu-w : root.width);
+    // the right-click menu stays out of the bar's, the title's and the
+    // information card's zones, reserved whether they show or not: their
+    // coming and going never moves it (opened while a tall list had the
+    // column: from the column's top)
+    in property <bool> menu-tall;
+    property <length> band-top: menu-tall ? edge : (card-off ? title-y + title-h : chip-y + chip-h) + 20px * d;
+    property <length> band-bottom: bar-y - 20px * d;
+    // a small window has no room between the cards and the bar: the menu
+    // then stays inside the window, and the cards and bar fade behind it
+    out property <bool> menu-cramped: !menu-above && menu > 0.001 && menu-h > band-bottom - band-top;
+    out property <length> menu-y: (menu-above ? max(8px, bar-y - 20px * d - menu-h)
+        : menu-cramped ? clamp(menu-at-y, 8px, max(8px, root.height - menu-h - 8px))
+        : clamp(menu-at-y, band-top, band-bottom - menu-h));
+    // the same for the bar's own panels and the More menu: a window too
+    // small to hold one above the bar keeps it whole inside (cp-y, ap-y,
+    // menu-y) and the bar and the cards fade behind it while it is open
+    property <bool> cp-cramped: bar-y - 20px * d - cp-h < 8px;
+    property <bool> ap-small: ap-full > ap-room && ap-room < 260px * d;
+    // (with the card pinned a small window has little room under it, and may
+    // still hold the panel above the bar: then the bar stays)
+    property <bool> ap-cramped: ap-small && bar-y - 20px * d - ap-full < 8px;
+    property <bool> more-cramped: menu-above && bar-y - 20px * d - menu-h < 8px;
+    pure function meets(ax: length, ay: length, aw: length, ah: length, bx: length, by: length, bw: length, bh: length) -> bool {
+        return ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
+    }
+    // a submenu that reaches the bar, the title or the card has them out of
+    // its way as the long menus do
+    // (faded by itself: from one submenu to the next the new one is there at
+    // once, and what it frees or covers must not be)
+    property <bool> sub-in: menu > 0.3 && submenu > 0.3;
+    property <float> behind-sub: sub-in && ((!card-off && meets(sub-x, sub-y, sub-w, sub-h, chip-x, chip-y, chip-w, chip-h))
+        || meets(sub-x, sub-y, sub-w, sub-h, title-x, title-y, title-w, title-h)) ? 0 : 1;
+    animate behind-sub { duration: 180ms; easing: Ease.settle; }
+    property <float> bar-behind-sub: sub-in && meets(sub-x, sub-y, sub-w, sub-h, bar-x, bar-y, bar-w, bar-h) ? 0 : 1;
+    animate bar-behind-sub { duration: 180ms; easing: Ease.settle; }
+    out property <float> behind-menu: min(menu-cramped || more-cramped ? 1 - menu : 1,
+        cp-cramped ? 1 - clarity-panel : 1, ap-small ? 1 - audio-panel : 1, behind-sub);
+    // (the bar stays under a panel that still fits above it, over the cards)
+    out property <float> bar-behind-menu: min(menu-cramped || more-cramped ? 1 - menu : 1,
+        cp-cramped ? 1 - clarity-panel : 1, ap-cramped ? 1 - audio-panel : 1, bar-behind-sub);
+    // over the list's words, the start page's (or over its own menu's) the
+    // glass is not enough: it lies under them
+    // (as strong as what they cover)
+    pure function words-under(x: length, y: length, w: length, h: length) -> float {
+        return max(meets(x, y, w, h, pl-x, pl-y, pl-w, pl-h) ? playlist-panel : 0,
+            meets(x, y, w, h, start-x, start-y, start-w, start-h) ? start-show : 0);
+    }
+    property <float> menu-over: menu-solid ? 1 : words-under(menu-x, menu-y, menu-w, menu-h);
+    property <float> sub-over: meets(sub-x, sub-y, sub-w, sub-h, menu-x, menu-y, menu-w, menu-h) ? 1 : words-under(sub-x, sub-y, sub-w, sub-h);
+    in property <float> sub-w-d: 240;
+    out property <length> sub-w: sub-w-d * 1px * sub-d;
+    out property <length> sub-h: sub-h-d * 1px * sub-d;
+    // beside its menu, on the side with the room; where neither has it (the
+    // list open in a small window) over the list, on a ground of its own,
+    // never out of the window
+    property <length> sub-right: menu-x + menu-w + 8px * d;
+    property <length> sub-left: menu-x - 8px * d - sub-w;
+    property <bool> sub-fits-right: sub-right + sub-w <= (menu-pl ? pl-x - 20px * d : root.width);
+    out property <length> sub-x: sub-fits-right && (menu-x + menu-w / 2 < root.width / 2 || sub-left < 8px) ? sub-right
+        : sub-left >= 8px ? sub-left : clamp(sub-right, 8px, max(8px, root.width - sub-w - 8px));
+    // (longer than the room between the cards and the bar: anywhere in the
+    // window, whole)
+    property <bool> sub-cramped: !menu-above && sub-h > band-bottom - band-top;
+    out property <length> sub-y: sub-cramped ? clamp(menu-y + menu-open-y * 1px * menu-d - 6px * d, 8px, max(8px, root.height - sub-h - 8px))
+        : clamp(menu-y + menu-open-y * 1px * menu-d - 6px * d, menu-above ? 8px : band-top, max(8px, (menu-above ? bar-y - 20px * d : band-bottom) - sub-h));
+    // the playlist: a fixed zone at the right edge, under the information
+    // and above the bar, 20 px from each; it never moves or resizes
+    out property <length> pl-w: col-w;
+    out property <length> pl-x: root.width - pl-w - edge;
+    // (large, or in a low window, the column can't hold the card and a
+    // useful list: the list then takes all of it while it shows and the card
+    // waits)
+    out property <bool> pl-tall: root.height < 836px * d;
+    // (a window drawn past that height: the list glides, never jumps)
+    property <float> tall: pl-tall ? 1 : 0;
+    animate tall { duration: 220ms; easing: Ease.settle; }
+    out property <float> card-stays: 1 - tall * clamp(playlist-panel, 0, 1);
+    out property <length> pl-y: edge + (chip-y + chip-h + 20px * d - edge) * (1 - tall);
+    out property <length> pl-h: max(160px * d, bar-y - 20px * d - pl-y);
+    out property <length> pl-row: (72px + 8px * root.pics) * d;
+    out property <length> pl-rows-y: 113px * d;          // header and order chips above
+    out property <length> pl-list-h: pl-h - pl-rows-y - 10px * d;
+    out property <length> pl-fade: 28px * d;             // the list fades out over its last 28 px
+    // how much of a line at `y` (its middle, from the list's top) shows:
+    // the glass underneath is drawn by our compositor, so the fade is the
+    // rows' own opacity (an overlay in the glass tint darkens the glass over
+    // bright video)
+    pure function pl-fade-at(y: length) -> float {
+        return clamp((pl-list-h - y) / pl-fade, 0, 1);
+    }
+    // the start card: 560 (136 + 48 a file); with the news 1056 wide, and 150
+    // + 48 a file (14 px under the last folder line) or the rows' height,
+    // whichever is taller
+    out property <length> start-left-w: min(560px * d, root.width - 48px);
+    out property <length> start-w: min((560px + 496px * news-open) * d, root.width - 48px);
+    property <int> rec-n: max(1, recent.length);
+    property <length> start-h-plain: (136px + rec-n * 48px) * d;
+    property <length> start-h-news: max((150px + rec-n * 48px) * d, (54px + news-count * 80px) * d);
+    out property <length> start-h: min(start-h-plain * (1 - news-open) + start-h-news * news-open, root.height - 48px);
+    out property <length> start-x: (root.width - start-w) / 2;
+    out property <length> start-y: (root.height - start-h) / 2;
+    // for the test script: the why's "?" and the site's name
+    out property <length> news-x: start-x + 560px * d;
+    out property <length> why-cx: news-x + (24px + 9px + 9.5px) * d + news-lbl.preferred-width;
+    out property <length> why-cy: start-y + 31.5px * d;
+    out property <length> site-cx: news-x + 496px * d - 24px * d - site-t.preferred-width / 2;
+    // the announcement card: 720 wide, the art 720 x 405 on top
+    // (its picture gives way in a low window: 148 d for the buttons, about
+    // 120 for the words)
+    out property <length> ann-w: min(720px * d, root.width - 48px, max(320px * d, (root.height - 32px - 268px * d) * 720 / 405));
+    out property <length> ann-art-h: ann-w * 405 / 720;
+    property <length> ann-text-h: ann-text == "" ? 0px : ann-text-l.preferred-height;
+    out property <length> ann-h: ann-art-h + 148px * d + ann-text-h;
+    out property <length> ann-x: (root.width - ann-w) / 2;
+    out property <length> ann-y: (root.height - ann-h) / 2;
+    out property <length> ann-btn-cy: ann-y + ann-h - 44px * d;
+    out property <length> ann-b0-cx: ann-x + 24px * d + ann-b0.width / 2;
+    out property <length> ann-b1-cx: ann-x + 24px * d + ann-b0.width + 8px * d + ann-b1.width / 2;
+    out property <length> ann-later-cx: ann-x + ann-w - 24px * d - ann-later.width / 2;
+    // (left of it the time, and room for the longest it can be: what is left
+    // of a film of hours, "−1:06:35", ended 3 d from the line. By the film's
+    // length, so that a click on the time moves nothing; and only once it is
+    // known: from one long film to the next the line's start stays)
+    in property <bool> length-known;
+    property <float> time-wants: length-known ? max(124, ceil(71 + end-time.preferred-width / (1px * d) - 0.1)) : 0;
+    changed time-wants => { if (time-wants > 0) { time-room = time-wants; } }
+    property <float> time-room: 124;
+    animate time-room { duration: 250ms; easing: Ease.settle; }
+    out property <length> seek-x: bar-x + time-room * 1px * d;
+    out property <length> seek-w: bar-w - (124px + time-room * 1px) * d - vol-room;
+    // the seek bar's hit strip: Rust reads it to tell, from the pointer's
+    // real position, whether the pointer is on the seek bar: 19.5 d above the
+    // line and 26.5 below it (a taller strip was too much; a hand slips
+    // downwards more than up), then 4.5 d of nothing, then the buttons
+    property <length> seek-line-h: 39px * d;            // what is drawn is centred in this
+    out property <length> seek-y: line-y - seek-line-h / 2;
+    out property <length> seek-h: seek-line-h + 7px * d;
+    // the thumbnail keeps clear of the playlist: its right limit glides with
+    // the list's own spring as it comes and goes
+    out property <length> thumb-right: root.width - 8px - (root.width - pl-x + 12px * d - 8px) * clamp(playlist-panel, 0, 1);
+    out property <length> thumb-x: clamp(seek-x + seek-w * seek-hover-pos - thumb-w / 2, 8px, max(8px, thumb-right - thumb-w));
+    out property <length> thumb-y: bar-y - thumb-h - 44px * d;
+    // tooltip: centred over the hovered button, 12 px above the bar,
+    // stopping at the bar's edge rather than passing it
+    // (as wide as the longer of the two words a button can have, "Play" and
+    // "Pause": the words after it stay as the one becomes the other)
+    in property <string> tip-other;
+    property <length> tip-name-w: max(tip-name-t.preferred-width, tip-other-t.preferred-width);
+    out property <length> tip-w: tip-name-w + (tip-keys != "" || tip-hint != "" ? 10px * d + tip-rest.preferred-width : 0px) + 32px * d;
+    out property <length> tip-h: 38px * d;
+    // centred on its button; only the window's edge stops it
+    out property <length> tip-x: clamp(btn-x(max(0, tip-index)) + btn-w(max(0, tip-index)) / 2 - tip-w / 2, edge, root.width - edge - tip-w);
+    out property <length> tip-y: bar-y - 12px * d - tip-h;
+    // Where each button is, whether there is room for it, and how wide it is:
+    // here only (app.rs asks for it). A press catches it in a height of `bs`,
+    // from `btn-top` down.
+    // (a panel that lies over the bar: a second press on its button closes it
+    // there too, though the button itself is out of the way)
+    function over-its-button(i: int, x: length, y: length) {
+        if (bar-behind-menu < 0.5 && btn-shown(i) && x >= btn-x(i) && x < btn-x(i) + btn-w(i) && y >= btn-top(i) && y < btn-top(i) + bs) {
+            button-clicked(i);
+        }
+    }
+    public pure function btn-shown(i: int) -> bool {
+        return i == 9 || i == 10 ? !bar-tight
+            : i == 11 ? bar-w >= 616px * d
+            : i == 12 ? has-chapters && bar-w >= 670px * d
+            : true;
+    }
+    public pure function btn-w(i: int) -> length {
+        return i == 3 ? 40px * d : bs;
+    }
+    public pure function btn-top(i: int) -> length {
+        return i == 3 ? line-y - bs / 2 : row-y;
+    }
+    public pure function btn-x(i: int) -> length {
+        // previous, play, next, shuffle (9), repeat (10) from the left; the
+        // speaker (3) after the end time; the rest from the right
+        return i < 3 ? bar-x + 17px * d + i * bs
+            : i == 3 ? speaker-x
+            : i == 11 ? bar-x + bar-w - 17px * d - 6 * bs
+            : i == 12 ? bar-x + bar-w - 17px * d - 7 * bs
+            : i >= 9 ? bar-x + 17px * d + (i - 6) * bs
+            : bar-x + bar-w - 17px * d - (9 - i) * bs;
+    }
+    out property <length> more-x: btn-x(7);
+    // where each panel's button is (the tests check the panels against it)
+    out property <length> anchor-cp: btn-x(4) + bs / 2;
+    out property <length> anchor-ap: btn-x(audio-anchor) + bs / 2;
+    out property <length> anchor-more: btn-x(7) + bs / 2;
+    out property <length> radius: Tok.panel-radius * d;
+
+    // ---- events to Rust ----
+    callback bar-hover(bool);
+    callback button-hover(int, bool);
+    callback button-press(int, bool);
+    callback button-clicked(int);
+    callback button-alt(int);
+    callback seek-drag(float);
+    callback seek-release(float);
+    callback volume-set(float, bool);
+    callback volume-reset();
+    callback key(string, bool, bool, bool) -> bool;   // text, shift, ctrl, alt
+    callback wheel(length);
+    callback video-press(length, length);
+    callback video-moved(length, length);
+    callback video-release();
+    callback video-clicked();
+    callback video-double-clicked();
+    callback context-menu(length, length);
+    callback time-clicked();
+    callback clarity-pick(int);
+    callback clarity-strength-set(float, bool);
+    callback engine-toggled();
+    callback engine-settings();
+    callback audio-activate(int);
+    callback audio-seg(int, int);
+    callback menu-activate(int);
+    callback menu-hover(int);
+    callback menu-hi-at(int, int);   // which menu (0 main, 1 sub), its row under the pointer or -1
+    in property <float> menu-hi-y;
+    in property <float> menu-hi-h;
+    in property <float> menu-hi-a;
+    in property <float> sub-hi-y;
+    in property <float> sub-hi-h;
+    in property <float> sub-hi-a;
+    callback sub-activate(int);
+    // the list: 0 left down, 1 move while pressed, 2 left up, 3 cancel,
+    // 4 right down; x and y inside the list (Rust tells a click from a drag)
+    callback playlist-pointer(int, length, length);
+    callback playlist-wheel(length);
+    callback playlist-order-set(int);
+    callback playlist-hover(bool);
+    callback playlist-pin();
+    callback playlist-sort();
+    callback playlist-pictures();
+    // pictures in the list: the rows are a little taller, the names further in
+    in property <bool> list-pictures;
+    property <float> pics: root.list-pictures ? 1 : 0;
+    animate pics { duration: 220ms; easing: Ease.settle; }
+    property <length> pl-in: 14px * d + 118px * d * root.pics;
+    // the search (find.rs)
+    in property <string> playlist-order-name;
+    in-out property <string> find-text;
+    in property <string> find-count;         // "3 of 845"
+    in property <bool> find-none;
+    callback find-edited(string);
+    callback find-key(int);                  // Enter 0, up 1, down 2, Esc 3
+    callback find-focused(bool);
+    out property <length> find-w: find-field.width;
+    public function focus-find() { find-box.focus(); find-box.select-all(); }
+    public function focus-keys() { keys.focus(); }
+    callback card-pin();
+    callback playlist-close();
+    callback shuffle-toggle();
+    callback reshuffle();
+    callback repeat-toggle();
+    callback start-over();
+    callback open-clicked();
+    callback recent-clicked(int);
+    callback news-row-clicked(int);
+    callback news-site-clicked();
+    callback news-why-clicked();
+    callback ann-link(int);
+    callback ann-later();
+    callback engine-wake();
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if root.key(event.text, event.modifiers.shift, event.modifiers.control, event.modifiers.alt) {
+                return accept;
+            }
+            return reject;
+        }
+
+        // The video area: click (pause), double-click (fullscreen), drag
+        // (move the window), right-click (menu), wheel (volume).
+        TouchArea {
+            mouse-cursor: root.cursor-hidden ? MouseCursor.none : MouseCursor.default;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { root.video-press(self.mouse-x, self.mouse-y); }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up { root.video-release(); }
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.down { root.context-menu(self.mouse-x, self.mouse-y); }
+            }
+            moved => { root.video-moved(self.mouse-x, self.mouse-y); }
+            double-clicked => { root.video-double-clicked(); }
+            clicked => { root.video-clicked(); }
+            scroll-event(e) => {
+                root.wheel(e.delta-y);
+                return accept;
+            }
+        }
+
+        // ---- start screen (no file) ----
+        Rectangle {
+            visible: !root.has-file && root.start-show > 0.001;
+            x: root.start-x;
+            y: root.start-y;
+            width: root.start-w;
+            height: root.start-h;
+            opacity: root.start-show;
+            Text {
+                x: 24px * root.d;
+                y: 22px * root.d;
+                text: Tok.app-name;
+                color: Tok.muted;
+                font-size: 14px * root.d;
+                font-weight: 700;
+            }
+            open-ta := TouchArea {
+                x: 12px * root.d;
+                y: 50px * root.d;
+                width: root.start-left-w - 24px * root.d;
+                height: 58px * root.d;
+                clicked => { root.open-clicked(); }
+            }
+            Rectangle {
+                x: 12px * root.d;
+                y: 50px * root.d;
+                width: root.start-left-w - 24px * root.d;
+                height: 58px * root.d;
+                border-radius: 8px * root.d;
+                background: Tok.quiet;
+                Icon {
+                    kind: 14;
+                    x: 14px * root.d;
+                    y: (parent.height - self.height) / 2;
+                    width: 24px * root.d;
+                    height: self.width;
+                    ink: open-ta.has-hover ? Tok.text : Tok.soft;
+                }
+                Text {
+                    x: 52px * root.d;
+                    y: 9px * root.d;
+                    text: "Open a video";
+                    color: open-ta.has-hover ? Tok.text : Tok.soft;
+                    animate color { duration: open-ta.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+                    font-size: 16px * root.d;
+                    font-weight: 700;
+                }
+                Text {
+                    x: 52px * root.d;
+                    y: 32px * root.d;
+                    text: "Ctrl+O, drop a file here, Open With from your file manager, or Ctrl+V";
+                    color: Tok.muted;
+                    font-size: 12.5px * root.d;
+                }
+            }
+            Text {
+                x: 24px * root.d;
+                y: 122px * root.d;
+                text: root.recent.length > 0 ? "Recent" : "Nothing played yet";
+                color: Tok.muted;
+                font-size: 13px * root.d;
+                font-weight: 700;
+            }
+            for r[i] in root.recent: Rectangle {
+                x: 12px * root.d;
+                y: (142px + i * 48px) * root.d;
+                width: root.start-left-w - 24px * root.d;
+                height: 46px * root.d;
+                rta := TouchArea { clicked => { root.recent-clicked(i); } }
+                Text {
+                    x: 12px * root.d;
+                    y: 4px * root.d;
+                    width: parent.width - 24px * root.d;
+                    text: r.title;
+                    color: rta.has-hover ? Tok.text : Tok.soft;
+                    animate color { duration: rta.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+                    font-size: 14.5px * root.d;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    x: 12px * root.d;
+                    y: 25px * root.d;
+                    width: parent.width - 24px * root.d;
+                    text: r.folder;
+                    color: Tok.muted;
+                    font-size: 12.5px * root.d;
+                    overflow: elide;
+                }
+            }
+
+            // ---- the news: the card's right half. Clipped to the card while
+            // it narrows; the half itself keeps its width, so nothing inside
+            // reflows. ----
+            Rectangle {
+                visible: root.news-count > 0 && root.news-alpha > 0.001;
+                x: 560px * root.d;
+                y: 0px;
+                width: max(0px, parent.width - 560px * root.d);
+                height: parent.height;
+                clip: true;
+                opacity: root.news-alpha;
+                half := Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: 496px * root.d;
+                    height: parent.height;
+                    // the rows step back while the why is open
+                    property <float> rows-vis: root.news-why ? 0 : 1;
+                    animate rows-vis { duration: Tok.ease-slow; easing: Ease.settle; }
+                    news-lbl := Text {
+                        x: 24px * root.d;
+                        y: 22px * root.d;
+                        height: 19px * root.d;
+                        vertical-alignment: center;
+                        text: "Latest Reviews";
+                        color: Tok.muted;
+                        font-size: 14px * root.d;
+                        font-weight: 700;
+                    }
+                    NewsQ {
+                        x: (24px + 9px) * root.d + news-lbl.preferred-width;
+                        y: 22px * root.d;
+                        d: root.d;
+                        open: root.news-why;
+                        clicked => { root.news-why-clicked(); }
+                    }
+                    site-t := Text {
+                        x: parent.width - 24px * root.d - self.preferred-width;
+                        y: 22px * root.d;
+                        height: 19px * root.d;
+                        vertical-alignment: center;
+                        text: root.news-host;
+                        color: site-ta.has-hover ? Tok.text : Tok.muted;
+                        animate color { duration: site-ta.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+                        font-size: 12.5px * root.d;
+                        font-weight: 600;
+                        site-ta := TouchArea {
+                            enabled: !root.news-why;
+                            mouse-cursor: pointer;
+                            clicked => { root.news-site-clicked(); }
+                        }
+                    }
+                    // a newer list dissolves in over the old one (0.25 s)
+                    for r[i] in root.news-old: NewsRowView {
+                        visible: root.news-swap < 0.999;
+                        x: 12px * root.d;
+                        y: (42px + i * 80px) * root.d;
+                        width: 472px * root.d;
+                        height: 80px * root.d;
+                        d: root.d;
+                        r: r;
+                        live: false;
+                        opacity: (1 - root.news-swap) * half.rows-vis;
+                    }
+                    for r[i] in root.news-rows: NewsRowView {
+                        x: 12px * root.d;
+                        y: (42px + i * 80px) * root.d;
+                        width: 472px * root.d;
+                        height: 80px * root.d;
+                        d: root.d;
+                        r: r;
+                        live: !root.news-why && root.news-alpha > 0.5;
+                        opacity: root.news-swap * half.rows-vis;
+                        clicked => { root.news-row-clicked(i); }
+                    }
+                    // the why: grows open from rest in place, folds away the
+                    // same way (the settings help's motion)
+                    Rectangle {
+                        x: 24px * root.d;
+                        y: 50px * root.d;
+                        width: parent.width - 48px * root.d;
+                        height: root.news-why ? why-l.preferred-height : 0px;
+                        clip: true;
+                        animate height { duration: Tok.ease-slow; easing: Ease.settle; }
+                        why-l := VerticalLayout {
+                            y: 0px;
+                            width: parent.width;
+                            height: self.preferred-height;
+                            Text {
+                                text: root.why-text;
+                                color: Tok.soft;
+                                font-size: 14px * root.d;
+                                line-height-factor: 1.13;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- title (top left; also for a moment after each file change) ----
+        Rectangle {
+            visible: root.has-file && max(root.reveal-title, root.title-flash) > 0.001;
+            x: root.title-x;
+            y: root.title-y;
+            width: root.title-w;
+            height: root.title-h;
+            opacity: max(root.reveal-title, root.title-flash) * root.behind-menu;
+            title-text := Text {
+                x: 24px * root.d;
+                width: min(self.preferred-width, parent.width - 48px * root.d - (count-text.text != "" ? count-text.preferred-width + 16px * root.d : 0px));
+                height: parent.height;
+                vertical-alignment: center;
+                text: root.media-title;
+                font-size: 21px * root.d;
+                font-weight: 700;
+                color: Tok.text;
+                overflow: elide;
+            }
+            count-text := Text {
+                x: title-text.x + title-text.width + 16px * root.d;
+                height: parent.height;
+                vertical-alignment: center;
+                text: root.playlist-pos;
+                font-size: 15px * root.d;
+                font-weight: 600;
+                color: Tok.muted;
+            }
+        }
+
+        // ---- resume chip, next to the title ----
+        Rectangle {
+            visible: root.has-file && root.resume-show > 0.001;
+            x: root.rs-x;
+            y: root.rs-y;
+            width: root.rs-w;
+            height: root.rs-h;
+            opacity: root.resume-show * max(root.reveal-title, root.title-flash, root.resume-show) * root.behind-menu;
+            rs-row := HorizontalLayout {
+                alignment: start;
+                x: 24px * root.d;
+                height: parent.height;
+                spacing: 18px * root.d;
+                HorizontalLayout {
+                    spacing: 5px * root.d;
+                    Text {
+                        vertical-alignment: center;
+                        text: "Resumed at";
+                        color: Tok.soft;
+                        font-size: 15px * root.d;
+                        font-weight: 600;
+                    }
+                    Text {
+                        vertical-alignment: center;
+                        text: root.resume-at;
+                        color: Tok.text;
+                        font-size: 15px * root.d;
+                        font-weight: 700;
+                    }
+                }
+                so := Text {
+                    vertical-alignment: center;
+                    text: "Start over";
+                    color: so-ta.has-hover ? Tok.text : Tok.text.with-alpha(0.92);
+                    font-size: 15px * root.d;
+                    font-weight: 800;
+                    so-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.start-over(); }
+                    }
+                }
+                Text {
+                    vertical-alignment: center;
+                    text: "Home";
+                    color: Tok.soft;
+                    font-size: 13.5px * root.d;
+                    font-weight: 800;
+                }
+            }
+        }
+
+        // ---- information (top right): five lines, six for an interlaced video ----
+        Rectangle {
+            visible: root.has-file && root.reveal-card > 0.001;
+            x: root.chip-x;
+            y: root.chip-y;
+            width: root.chip-w;
+            height: root.chip-h;
+            opacity: root.reveal-card * root.behind-menu * root.card-stays;
+            // its pin, like the playlist's: the setting's In its corner <->
+            // Pinned
+            Rectangle {
+                x: parent.width - 10px * root.d - self.width;
+                y: (13px + 29px / 2) * root.d - self.height / 2;
+                width: 34px * root.d;
+                height: 34px * root.d;
+                border-radius: 8px * root.d;
+                background: root.card-pinned ? Tok.sel : Tok.halo.with-alpha(0);
+                animate background { duration: Tok.ease; easing: Ease.settle; }
+                cpa := TouchArea {
+                    clicked => { root.card-pin(); }
+                }
+                Icon {
+                    kind: 20;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 18px * root.d;
+                    height: self.width;
+                    ink: cpa.has-hover || root.card-pinned ? Tok.text : Tok.muted;
+                    animate ink { duration: cpa.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+                }
+            }
+            for r[i] in root.info: Rectangle {
+                x: 24px * root.d;
+                y: 13px * root.d + i * root.info-row;
+                width: parent.width - 48px * root.d;
+                height: root.info-row;
+                Text {
+                    x: 0px;
+                    width: 94px * root.d;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text: r.label;
+                    color: Tok.muted;
+                    font-size: 14px * root.d;
+                    font-weight: 700;
+                }
+                Text {
+                    x: 98px * root.d;
+                    // the first line ends before the pin
+                    width: parent.width - 98px * root.d - (i == 0 ? 30px * root.d : 0px);
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text: r.value;
+                    color: Tok.soft;
+                    font-family: "JetBrains Mono";
+                    font-size: 13px * root.d;
+                    overflow: elide;
+                }
+            }
+        }
+
+        // ---- playlist: a fixed zone at the right edge. The pointer at the
+        // right edge shows it, pin keeps it; it fades in place and never
+        // moves or resizes. Drag a row to move it. ----
+        pl := Rectangle {
+            visible: root.has-file && root.playlist-panel > 0.001;
+            x: root.pl-x;
+            y: root.pl-y;
+            width: root.pl-w;
+            height: root.pl-h;
+            opacity: root.playlist-panel;
+            TouchArea {
+                changed has-hover => { root.playlist-hover(self.has-hover); }
+                scroll-event(e) => { return reject; }
+            }
+            // header
+            Text {
+                x: 24px * root.d;
+                y: 16px * root.d;
+                height: 40px * root.d;
+                vertical-alignment: center;
+                text: "Playlist";
+                color: Tok.text;
+                font-size: 18px * root.d;
+                font-weight: 800;
+            }
+            Text {
+                x: 24px * root.d + 82px * root.d;
+                y: 16px * root.d;
+                height: 40px * root.d;
+                width: parent.width - self.x - (reshuffle.visible ? 138px * root.d + reshuffle.width : 134px * root.d);
+                vertical-alignment: center;
+                // a narrow list has room for one of the two: that it is
+                // shuffled matters more than how many there are
+                text: root.shuffle-on && parent.width < 540px * root.d ? "in shuffled order" : root.playlist-count;
+                color: Tok.muted;
+                font-size: 14px * root.d;
+                font-weight: 600;
+                overflow: elide;
+            }
+            for k[j] in [29, 20, 21]: Rectangle {
+                x: parent.width - 10px * root.d - (3 - j) * 38px * root.d;
+                y: 17px * root.d;
+                width: 38px * root.d;
+                height: 38px * root.d;
+                border-radius: 8px * root.d;
+                background: (j == 1 && root.playlist-pinned) || (j == 0 && root.list-pictures) ? Tok.sel : Tok.halo.with-alpha(0);
+                animate background { duration: Tok.ease; easing: Ease.settle; }
+                hta := TouchArea {
+                    clicked => {
+                        if j == 0 { root.playlist-pictures(); } else if j == 1 { root.playlist-pin(); } else { root.playlist-close(); }
+                    }
+                }
+                Icon {
+                    kind: k;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 20px * root.d;
+                    height: self.width;
+                    ink: hta.has-hover || (j == 1 && root.playlist-pinned) || (j == 0 && root.list-pictures) ? Tok.text : Tok.muted;
+                    animate ink { duration: hta.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+                }
+            }
+            // in shuffle: a new one, beside the words that say so
+            reshuffle := Rectangle {
+                x: parent.width - 10px * root.d - 3 * 38px * root.d - 6px * root.d - self.width;
+                y: 19px * root.d;
+                width: rsl.preferred-width + 28px * root.d;
+                height: 34px * root.d;
+                border-radius: 6px * root.d;
+                background: rst.pressed ? Tok.sel : Tok.quiet;
+                animate background { duration: Tok.ease; easing: Ease.settle; }
+                opacity: root.shuffle-on ? 1 : 0;
+                animate opacity { duration: Tok.ease; easing: Ease.settle; }
+                visible: self.opacity > 0.001 && parent.width >= 400px * root.d;
+                rsl := Text {
+                    text: "Reshuffle";
+                    color: rst.has-hover ? Tok.text : Tok.soft;
+                    animate color { duration: rst.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+                    font-size: 14px * root.d;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                rst := TouchArea {
+                    enabled: root.shuffle-on;
+                    clicked => { root.reshuffle(); }
+                }
+            }
+            // the search, and the order (one control instead of six chips;
+            // shuffle and repeat are the bar's)
+            find-field := Rectangle {
+                x: 10px * root.d;
+                y: 64px * root.d;
+                width: parent.width - 20px * root.d - sort.width - 8px * root.d;
+                height: 38px * root.d;
+                border-radius: 8px * root.d;
+                background: find-box.has-focus ? Tok.sel : Tok.quiet;
+                animate background { duration: Tok.ease; easing: Ease.settle; }
+                Icon {
+                    kind: 27;
+                    x: 11px * root.d;
+                    y: (parent.height - self.height) / 2;
+                    width: 18px * root.d;
+                    height: self.width;
+                    ink: find-box.has-focus ? Tok.text : Tok.muted;
+                    animate ink { duration: Tok.ease; easing: Ease.settle; }
+                }
+                Text {
+                    x: find-box.x;
+                    width: find-box.width;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text: "Search this list";
+                    color: Tok.muted;
+                    font-size: 14px * root.d;
+                    font-weight: 600;
+                    overflow: elide;
+                    visible: find-box.text == "" && find-box.preedit-text == "";
+                }
+                find-count-text := Text {
+                    x: parent.width - self.width - (find-box.text != "" ? 38px : 12px) * root.d;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text: find-box.text != "" ? root.find-count : parent.width > 280px * root.d ? "Ctrl+F" : "";
+                    color: Tok.muted;
+                    font-size: 13px * root.d;
+                    font-weight: 700;
+                }
+                find-box := TextInput {
+                    x: 38px * root.d;
+                    width: find-count-text.x - self.x - 10px * root.d;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text <=> root.find-text;
+                    color: Tok.text;
+                    font-size: 14.5px * root.d;
+                    font-weight: 600;
+                    single-line: true;
+                    selection-background-color: Tok.text.with-alpha(0.25);
+                    selection-foreground-color: Tok.text;
+                    text-cursor-width: 2px * root.d;
+                    edited => { root.find-edited(self.text); }
+                    accepted => { root.find-key(0); }
+                    changed has-focus => { root.find-focused(self.has-focus); }
+                    key-pressed(e) => {
+                        if e.text == Key.UpArrow { root.find-key(1); return accept; }
+                        if e.text == Key.DownArrow { root.find-key(2); return accept; }
+                        if e.text == Key.Escape { root.find-key(3); return accept; }
+                        if e.text == Key.PageDown || e.text == Key.PageUp { return root.key(e.text, e.modifiers.shift, e.modifiers.control, e.modifiers.alt) ? accept : reject; }
+                        // (everything with Ctrl but the field's own is the player's)
+                        if e.modifiers.control && e.text != "a" && e.text != "c" && e.text != "v" && e.text != "x" && e.text != "z" && e.text != "y"
+                            && e.text != Key.LeftArrow && e.text != Key.RightArrow && e.text != Key.Backspace && e.text != Key.Delete {
+                            if root.key(e.text, e.modifiers.shift, true, e.modifiers.alt) { return accept; }
+                        }
+                        return reject;
+                    }
+                }
+                // clears it
+                if find-box.text != "": Rectangle {
+                    x: parent.width - self.width;
+                    width: 34px * root.d;
+                    Icon {
+                        kind: 21;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 16px * root.d;
+                        height: self.width;
+                        ink: xta.has-hover ? Tok.text : Tok.muted;
+                        animate ink { duration: xta.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+                    }
+                    xta := TouchArea { clicked => { root.find-text = ""; root.find-edited(""); find-box.focus(); } }
+                }
+            }
+            sort := Rectangle {
+                x: parent.width - 10px * root.d - self.width;
+                y: 64px * root.d;
+                width: 132px * root.d;
+                height: 38px * root.d;
+                border-radius: 8px * root.d;
+                background: sta.pressed ? Tok.sel : Tok.quiet;
+                animate background { duration: Tok.ease; easing: Ease.settle; }
+                Text {
+                    x: 14px * root.d;
+                    width: parent.width - 40px * root.d;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text: "Sort: " + root.playlist-order-name;
+                    color: sta.has-hover ? Tok.text : Tok.soft;
+                    animate color { duration: sta.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+                    font-size: 14px * root.d;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Icon {
+                    kind: 28;
+                    x: parent.width - self.width - 11px * root.d;
+                    y: (parent.height - self.height) / 2;
+                    width: 14px * root.d;
+                    height: self.width;
+                    ink: sta.has-hover ? Tok.text : Tok.muted;
+                    animate ink { duration: sta.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+                }
+                sta := TouchArea { clicked => { root.playlist-sort(); } }
+            }
+            // nothing found
+            Text {
+                x: 24px * root.d;
+                y: root.pl-rows-y + 13px * root.d;
+                width: parent.width - 48px * root.d;
+                height: 21px * root.d;
+                vertical-alignment: center;
+                text: "Nothing in this list matches";
+                color: Tok.muted;
+                font-size: 15.5px * root.d;
+                font-weight: 600;
+                opacity: root.find-none ? 1 : 0;
+                animate opacity { duration: Tok.ease; easing: Ease.settle; }
+            }
+            Rectangle {
+                x: 10px * root.d;
+                y: 112px * root.d;
+                width: parent.width - 20px * root.d;
+                height: 1px * root.d;
+                background: Tok.line;
+            }
+            // The rows. No Flickable: it held a press back for 100 ms and took
+            // a quick vertical move as a scroll, so a row could not be dragged
+            // with a real mouse. Rust sends only the rows in view and `first`,
+            // the row at the top as a float on a spring; each row sits at its
+            // own index. One touch area under the rows takes the wheel, a
+            // click (play), a press and drag (move the row) and a right-click
+            // (the row's menu).
+            list := Rectangle {
+                x: 10px * root.d;
+                y: root.pl-rows-y;
+                width: parent.width - 20px * root.d;
+                height: root.pl-list-h;
+                clip: true;
+                // the row under the pointer (none while a row is dragged)
+                property <int> hover: lta.has-hover && !root.playlist-dragging
+                    ? floor(root.playlist-first + lta.mouse-y / root.pl-row) : -1;
+                lta := TouchArea {
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.playlist-pointer(0, self.mouse-x, self.mouse-y); }
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.left { root.playlist-pointer(2, self.mouse-x, self.mouse-y); }
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.playlist-pointer(4, self.mouse-x, self.mouse-y); }
+                        if e.kind == PointerEventKind.cancel { root.playlist-pointer(3, self.mouse-x, self.mouse-y); }
+                    }
+                    moved => { root.playlist-pointer(1, self.mouse-x, self.mouse-y); }
+                    scroll-event(e) => {
+                        root.playlist-wheel(e.delta-y);
+                        return accept;
+                    }
+                }
+                for r in root.playlist-rows: Rectangle {
+                    y: (r.place + r.shift - root.playlist-first) * root.pl-row;
+                    width: parent.width;
+                    height: root.pl-row;
+                    property <bool> hot: !root.playlist-dragging && r.place == list.hover;
+                    // the search's choice: Enter plays it
+                    if r.chosen: Rectangle {
+                        y: 3px * root.d;
+                        height: parent.height - 6px * root.d;
+                        border-radius: 8px * root.d;
+                        background: Tok.quiet;
+                        opacity: root.pl-fade-at(parent.y + parent.height / 2);
+                    }
+                    if root.pics > 0.01 && !r.hidden: Rectangle {
+                        x: 14px * root.d;
+                        y: (parent.height - 58px * root.d) / 2;
+                        width: 104px * root.d;
+                        height: 58px * root.d;
+                        border-radius: 8px * root.d;
+                        background: Tok.quiet;
+                        opacity: root.pics * root.pl-fade-at(parent.y + parent.height - 11px * root.d);
+                        Image {
+                            width: 100%;
+                            height: 100%;
+                            source: r.pic;
+                            opacity: r.has-pic ? 1 : 0;
+                            animate opacity { duration: 250ms; easing: Ease.settle; }
+                        }
+                    }
+                    Text {
+                        x: root.pl-in;
+                        y: (13px + 4px * root.pics) * root.d;
+                        width: parent.width - root.pl-in - 14px * root.d - len.width - 16px * root.d;
+                        height: 21px * root.d;
+                        vertical-alignment: center;
+                        visible: !r.hidden;
+                        text: r.title;
+                        color: r.current || parent.hot ? Tok.text : Tok.soft;
+                        // (nothing trails: quick while the pointer is on another row)
+                        animate color { duration: parent.hot ? Tok.hover-in : list.hover >= 0 ? Tok.hover-pass : Tok.hover-out; easing: Ease.settle; }
+                        font-size: 15.5px * root.d;
+                        font-weight: r.current ? 800 : 600;
+                        overflow: elide;
+                        opacity: root.pl-fade-at(parent.y + self.y + self.height / 2);
+                    }
+                    Text {
+                        x: root.pl-in;
+                        y: (42px + 4px * root.pics) * root.d;
+                        width: parent.width - root.pl-in - 14px * root.d;
+                        height: 17px * root.d;
+                        vertical-alignment: center;
+                        visible: !r.hidden;
+                        text: r.sub;
+                        color: r.current ? Tok.soft : Tok.muted;
+                        font-family: "JetBrains Mono";
+                        font-size: 12.5px * root.d;
+                        overflow: elide;
+                        opacity: root.pl-fade-at(parent.y + self.y + self.height / 2);
+                    }
+                    // one width for every length ("1:23:45" fits): a length
+                    // read late never moves where its title ends
+                    len := Text {
+                        x: parent.width - 14px * root.d - self.width;
+                        width: max(self.preferred-width, 56px * root.d);
+                        horizontal-alignment: right;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        visible: !r.hidden;
+                        text: r.length;
+                        color: Tok.muted;
+                        font-family: "JetBrains Mono";
+                        font-size: 13px * root.d;
+                        opacity: root.pl-fade-at(parent.y + parent.height / 2);
+                    }
+                    // what was searched for, underlined
+                    if r.hit != "" && !r.hidden: Rectangle {
+                        x: root.pl-in;
+                        y: (34px + 4px * root.pics) * root.d;
+                        width: parent.width - root.pl-in - 14px * root.d - len.width - 16px * root.d;
+                        height: 2px * root.d;
+                        clip: true;
+                        opacity: root.pl-fade-at(parent.y + self.y);
+                        before := Text { visible: false; text: r.hit-after; font-size: 15.5px * root.d; font-weight: r.current ? 800 : 600; }
+                        it := Text { visible: false; text: r.hit; font-size: 15.5px * root.d; font-weight: r.current ? 800 : 600; }
+                        Rectangle {
+                            // (an empty text has a width of its own)
+                            x: r.hit-after == "" ? 0px : before.preferred-width;
+                            width: it.preferred-width;
+                            border-radius: 1px * root.d;
+                            background: Tok.text.with-alpha(0.7);
+                        }
+                    }
+                    // how far you got, inside the row's own height
+                    if r.mark >= 0 && !r.hidden: Rectangle {
+                        // (with pictures it stands on the picture's foot)
+                        x: 14px * root.d;
+                        y: parent.height - (root.list-pictures ? 14px : 5px) * root.d;
+                        width: root.list-pictures ? 104px * root.d : parent.width - 28px * root.d;
+                        height: (root.list-pictures ? 3px : 2px) * root.d;
+                        border-radius: 1px * root.d;
+                        background: Tok.halo.with-alpha(0.06);
+                        opacity: root.pl-fade-at(parent.y + self.y);
+                        Rectangle {
+                            x: 0px;
+                            width: parent.width * clamp(r.mark, 0, 1);
+                            border-radius: 1px * root.d;
+                            background: Tok.text.with-alpha(0.55);
+                        }
+                    }
+                }
+                // the dragged row floats on the raised surface in the slot
+                // where it will land; on release the surface fades as it
+                // settles into its new place
+                if root.playlist-lifting: Rectangle {
+                    y: (root.playlist-lift-y - root.playlist-first) * root.pl-row;
+                    width: parent.width;
+                    height: root.pl-row;
+                    border-radius: 6px * root.d;
+                    background: Tok.raised.with-alpha(root.playlist-lift);
+                    drop-shadow-blur: 24px * root.d;
+                    drop-shadow-offset-y: 10px * root.d;
+                    drop-shadow-color: rgba(0, 0, 0, 0.55 * root.playlist-lift);
+                    if root.pics > 0.01: Rectangle {
+                        x: 14px * root.d;
+                        y: (parent.height - 58px * root.d) / 2;
+                        width: 104px * root.d;
+                        height: 58px * root.d;
+                        border-radius: 8px * root.d;
+                        background: Tok.quiet;
+                        opacity: root.pics * root.pl-fade-at(parent.y + parent.height - 11px * root.d);
+                        Image {
+                            width: 100%;
+                            height: 100%;
+                            source: root.playlist-lifted.pic;
+                            opacity: root.playlist-lifted.has-pic ? 1 : 0;
+                            animate opacity { duration: 250ms; easing: Ease.settle; }
+                        }
+                    }
+                    Text {
+                        x: root.pl-in;
+                        y: (13px + 4px * root.pics) * root.d;
+                        width: parent.width - root.pl-in - 14px * root.d - lifted-len.width - 16px * root.d;
+                        height: 21px * root.d;
+                        vertical-alignment: center;
+                        text: root.playlist-lifted.title;
+                        // once released, it eases to what its row will show
+                        color: root.playlist-dragging || root.playlist-lifted.current || list.hover == root.playlist-lifted.index ? Tok.text : Tok.soft;
+                        animate color { duration: Tok.ease; easing: Ease.settle; }
+                        font-size: 15.5px * root.d;
+                        font-weight: root.playlist-lifted.current ? 800 : 600;
+                        overflow: elide;
+                        opacity: root.pl-fade-at(parent.y + self.y + self.height / 2);
+                    }
+                    Text {
+                        x: root.pl-in;
+                        y: (42px + 4px * root.pics) * root.d;
+                        width: parent.width - root.pl-in - 14px * root.d;
+                        height: 17px * root.d;
+                        vertical-alignment: center;
+                        text: root.playlist-lifted.sub;
+                        color: root.playlist-lifted.current ? Tok.soft : Tok.muted;
+                        font-family: "JetBrains Mono";
+                        font-size: 12.5px * root.d;
+                        overflow: elide;
+                        opacity: root.pl-fade-at(parent.y + self.y + self.height / 2);
+                    }
+                    lifted-len := Text {
+                        x: parent.width - 14px * root.d - self.width;
+                        width: max(self.preferred-width, 56px * root.d);
+                        horizontal-alignment: right;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: root.playlist-lifted.length;
+                        color: Tok.muted;
+                        font-family: "JetBrains Mono";
+                        font-size: 13px * root.d;
+                        opacity: root.pl-fade-at(parent.y + parent.height / 2);
+                    }
+                    if root.playlist-lifted.mark >= 0: Rectangle {
+                        // (with pictures it stands on the picture's foot)
+                        x: 14px * root.d;
+                        y: parent.height - (root.list-pictures ? 14px : 5px) * root.d;
+                        width: root.list-pictures ? 104px * root.d : parent.width - 28px * root.d;
+                        height: (root.list-pictures ? 3px : 2px) * root.d;
+                        border-radius: 1px * root.d;
+                        background: Tok.halo.with-alpha(0.06);
+                        opacity: root.pl-fade-at(parent.y + self.y);
+                        Rectangle {
+                            x: 0px;
+                            width: parent.width * clamp(root.playlist-lifted.mark, 0, 1);
+                            border-radius: 1px * root.d;
+                            background: Tok.text.with-alpha(0.55);
+                        }
+                    }
+                }
+            }
+            // where these rows sit among all of them (follows `first`)
+            Rectangle {
+                property <length> track: list.height - 16px * root.d - 22px * root.d;
+                visible: root.playlist-max-first > 0;
+                x: parent.width - 13px * root.d;
+                y: list.y + 8px * root.d + self.track * clamp(root.playlist-first / max(root.playlist-max-first, 1), 0, 1);
+                width: 3px * root.d;
+                height: 22px * root.d;
+                border-radius: 2px * root.d;
+                background: Tok.halo.with-alpha(0.14);
+            }
+        }
+
+        // ---- thumbnail caption (the picture itself is drawn underneath) ----
+        // it leaves with the bar, as the picture does (the time once stayed
+        // alone on the video after the bar had gone)
+        Rectangle {
+            property <float> shown: root.thumb-show * root.reveal-bottom * root.bar-behind-menu;
+            visible: self.shown > 0.001 && (root.thumb-time != "" || root.thumb-chapter != "");
+            x: root.thumb-x + (root.thumb-w - self.width) / 2;
+            y: root.thumb-y + root.thumb-h + 6px * root.d;
+            width: min(root.thumb-w, cap.preferred-width + 24px * root.d);
+            height: 28px * root.d;
+            opacity: self.shown;
+            border-radius: 8px * root.d;
+            background: Tok.chip;
+            cap := Text {
+                x: 12px * root.d;
+                width: parent.width - 24px * root.d;
+                height: parent.height;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+                text: root.thumb-chapter == "" ? root.thumb-time : root.thumb-time == "" ? root.thumb-chapter : root.thumb-time + " · " + root.thumb-chapter;
+                color: Tok.text;
+                font-size: 13px * root.d;
+                font-weight: 600;
+                overflow: elide;
+            }
+        }
+
+        // ---- the visualizer's panel, in the Picture panel's place ----
+        // (the choice and two settings; More: all of them)
+        if root.vis-mode && root.has-file && root.clarity-panel > 0.001: Rectangle {
+            // a page change glides: the panel's size (vp-*, its glass too),
+            // and one page into the other
+            x: root.vp-x;
+            y: root.vp-y;
+            width: root.vp-w;
+            height: root.vp-h;
+            opacity: root.clarity-panel;
+            // clicks inside do not reach the picture
+            TouchArea { clicked => { root.over-its-button(4, self.absolute-position.x - root.absolute-position.x + self.mouse-x, self.absolute-position.y - root.absolute-position.y + self.mouse-y); } }
+            Rectangle {
+                opacity: root.vis-page == 0 ? 1 : 0;
+                animate opacity { duration: Tok.ease; easing: Ease.settle; }
+                visible: self.opacity > 0.01;
+                Text {
+                    x: 24px * root.d;
+                    y: 20px * root.d;
+                    text: "Visualizer";
+                    color: Tok.text;
+                    font-size: 18px * root.d;
+                    font-weight: 800;
+                }
+                for c[i] in root.vis-items: ClarityRow {
+                    x: 10px * root.d;
+                    y: (54px + i * 62px) * root.d;
+                    width: parent.width - 20px * root.d;
+                    height: 62px * root.d;
+                    d: root.d;
+                    item: c;
+                    selected: root.vis-index == i;
+                    pick => { root.vis-pick(i); }
+                }
+                Rectangle {
+                    x: 10px * root.d;
+                    y: root.vis-sets-y - 8px * root.d;
+                    width: parent.width - 20px * root.d;
+                    height: 1px * root.d;
+                    background: Tok.line;
+                }
+                for s[i] in root.vis-sets: VisSetRow {
+                    visible: root.vis-page == 0;
+                    x: 0px;
+                    y: root.vis-sets-y + i * 44px * root.d;
+                    width: parent.width;
+                    height: 44px * root.d;
+                    d: root.d;
+                    set: s;
+                    name-w: 140px;
+                    slide(v, fin) => { root.vis-slide(i, v, fin); }
+                    option(j) => { root.vis-option(i, j); }
+                    reset => { root.vis-default(i); }
+                }
+            }
+            Rectangle {
+                opacity: root.vis-page == 1 ? 1 : 0;
+                animate opacity { duration: Tok.ease; easing: Ease.settle; }
+                visible: self.opacity > 0.01;
+                vbk := TouchArea {
+                    x: 12px * root.d;
+                    y: 12px * root.d;
+                    width: 260px * root.d;
+                    height: 38px * root.d;
+                    mouse-cursor: pointer;
+                    clicked => { root.vis-page-to(0); }
+                }
+                Path {
+                    x: 24px * root.d;
+                    y: 25px * root.d;
+                    width: 8px * root.d;
+                    height: 14px * root.d;
+                    viewbox-width: 8;
+                    viewbox-height: 14;
+                    commands: "M 7 1 L 1 7 L 7 13";
+                    stroke: vbk.has-hover ? Tok.text : Tok.soft;
+                    animate stroke { duration: vbk.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+                    stroke-width: 2px * root.d;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+                Text {
+                    x: 44px * root.d;
+                    y: 20px * root.d;
+                    text: root.vis-title;
+                    color: Tok.text;
+                    font-size: 18px * root.d;
+                    font-weight: 800;
+                }
+                Flickable {
+                    y: 60px * root.d;
+                    width: parent.width;
+                    height: parent.height - 60px * root.d - 56px * root.d;
+                    content-height: root.vis-sets-h * 1px * root.d;
+                    for s[i] in root.vis-sets: Rectangle {
+                        visible: root.vis-page == 1;
+                        x: 0px;
+                        y: s.y * 1px * root.d;
+                        width: parent.width;
+                        height: s.h * 1px * root.d;
+                        VisSetRow {
+                            y: 8px * root.d;
+                            width: parent.width;
+                            height: 30px * root.d;
+                            d: root.d;
+                            set: s;
+                            name-w: 170px;
+                            slide(v, fin) => { root.vis-slide(i, v, fin); }
+                            option(j) => { root.vis-option(i, j); }
+                            reset => { root.vis-default(i); }
+                        }
+                        Text {
+                            x: 24px * root.d;
+                            y: 40px * root.d;
+                            width: parent.width - 48px * root.d;
+                            height: parent.height - 48px * root.d;
+                            text: s.help;
+                            color: Tok.muted;
+                            font-size: 13px * root.d;
+                            wrap: word-wrap;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                x: 10px * root.d;
+                y: parent.height - 53px * root.d;
+                width: parent.width - 20px * root.d;
+                height: 1px * root.d;
+                background: Tok.line;
+            }
+            vrs := Text {
+                x: 24px * root.d;
+                y: parent.height - 42px * root.d;
+                height: 24px * root.d;
+                vertical-alignment: center;
+                text: "Reset to defaults";
+                color: !root.vis-changed ? Tok.muted.with-alpha(0.5) : vrst.has-hover ? Tok.text : Tok.soft;
+                animate color { duration: vrst.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+                font-size: 13.5px * root.d;
+                font-weight: 700;
+                vrst := TouchArea {
+                    x: -10px * root.d;
+                    y: -6px * root.d;
+                    width: parent.width + 20px * root.d;
+                    height: parent.height + 12px * root.d;
+                    enabled: root.vis-changed;
+                    mouse-cursor: pointer;
+                    clicked => { root.vis-reset(); }
+                }
+            }
+            Text {
+                opacity: root.vis-page == 0 ? 1 : 0;
+                animate opacity { duration: Tok.ease; easing: Ease.settle; }
+                visible: self.opacity > 0.01;
+                x: parent.width - 24px * root.d - self.width;
+                y: parent.height - 42px * root.d;
+                width: self.preferred-width;
+                height: 24px * root.d;
+                vertical-alignment: center;
+                text: "More";
+                color: vmt.has-hover ? Tok.text : Tok.soft;
+                animate color { duration: vmt.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+                font-size: 13.5px * root.d;
+                font-weight: 700;
+                vmt := TouchArea {
+                    x: -10px * root.d;
+                    y: -6px * root.d;
+                    width: parent.width + 20px * root.d;
+                    height: parent.height + 12px * root.d;
+                    mouse-cursor: pointer;
+                    clicked => { root.vis-page-to(1); }
+                }
+            }
+        }
+
+        // ---- Picture panel ----
+        Rectangle {
+            visible: root.has-file && !root.vis-mode && root.clarity-panel > 0.001;
+            x: root.cp-x;
+            y: root.cp-y;
+            width: root.cp-w;
+            height: root.cp-h;
+            opacity: root.clarity-panel;
+            // clicks inside do not reach the video
+            TouchArea { clicked => { root.over-its-button(4, self.absolute-position.x - root.absolute-position.x + self.mouse-x, self.absolute-position.y - root.absolute-position.y + self.mouse-y); } }
+            Text {
+                x: 24px * root.cpd;
+                y: 20px * root.cpd;
+                text: "Picture";
+                color: Tok.text;
+                font-size: 18px * root.cpd;
+                font-weight: 800;
+            }
+            for c[i] in root.clarity-items: ClarityRow {
+                x: 10px * root.cpd;
+                y: (54px + i * 81px) * root.cpd;
+                width: parent.width - 20px * root.cpd;
+                height: 81px * root.cpd;
+                d: root.cpd;
+                item: c;
+                selected: root.clarity-index == i;
+                pick => { root.clarity-pick(i); }
+            }
+            Rectangle {
+                x: 10px * root.cpd;
+                y: root.cp-strength-y - 6px * root.cpd;
+                width: parent.width - 20px * root.cpd;
+                height: 1px * root.cpd;
+                background: Tok.line;
+            }
+            Text {
+                x: 24px * root.cpd;
+                y: root.cp-strength-y;
+                height: 38px * root.cpd;
+                vertical-alignment: center;
+                text: "Strength";
+                color: root.clarity-strength-on ? Tok.soft : Tok.muted;
+                font-size: 14.5px * root.cpd;
+                font-weight: 700;
+            }
+            Track {
+                x: 118px * root.cpd;
+                y: root.cp-strength-y;
+                width: parent.width - 200px * root.cpd;
+                height: 38px * root.cpd;
+                d: root.cpd;
+                knob: true;
+                value: root.clarity-strength;
+                enabled: root.clarity-strength-on;
+                set(v, fin) => { root.clarity-strength-set(v, fin); }
+            }
+            Text {
+                x: parent.width - 76px * root.cpd;
+                y: root.cp-strength-y;
+                width: 52px * root.cpd;
+                height: 38px * root.cpd;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                text: round(root.clarity-strength * 100) + " %";
+                color: root.clarity-strength-on ? Tok.soft : Tok.muted;
+                font-size: 14.5px * root.cpd;
+                font-weight: 700;
+            }
+        }
+
+        // ---- the Vision Engine, at the foot of the Picture panel ----
+        // (the Picture page's own row: never on the visualizer's pages, which
+        // a covered song also has)
+        if root.has-file && root.has-picture && !root.vis-mode && root.clarity-panel > 0.001: Rectangle {
+            x: root.cp-x;
+            y: root.cp-y + root.cp-engine-y - 9px * root.cpd;
+            width: root.cp-w;
+            height: root.cp-h - root.cp-engine-y + 9px * root.cpd;
+            opacity: root.clarity-panel;
+            Rectangle {
+                x: 10px * root.cpd;
+                y: 0px;
+                width: parent.width - 20px * root.cpd;
+                height: 1px * root.cpd;
+                background: Tok.line;
+            }
+            // the whole line switches it, not only the knob
+            TouchArea {
+                y: 4px * root.cpd;
+                height: 40px * root.cpd;
+                mouse-cursor: pointer;
+                clicked => { root.engine-toggled(); }
+            }
+            Text {
+                x: 24px * root.cpd;
+                y: 14px * root.cpd;
+                width: parent.width - 110px * root.cpd;
+                text: root.engine-name;
+                color: Tok.text;
+                font-size: 15.5px * root.cpd;
+                font-weight: 700;
+                overflow: elide;
+            }
+            PanelSwitch {
+                x: parent.width - 24px * root.cpd - self.width;
+                y: 11px * root.cpd;
+                d: root.cpd;
+                on: root.engine-on;
+            }
+            Text {
+                x: 24px * root.cpd;
+                y: 47px * root.cpd;
+                width: parent.width - 48px * root.cpd - es.width - 16px * root.cpd;
+                height: 20px * root.cpd;
+                vertical-alignment: center;
+                text: root.engine-state;
+                color: Tok.muted;
+                font-size: 13.5px * root.cpd;
+                overflow: elide;
+            }
+            es := Text {
+                x: parent.width - 24px * root.cpd - self.width;
+                y: 47px * root.cpd;
+                width: self.preferred-width;
+                height: 20px * root.cpd;
+                vertical-alignment: center;
+                text: "Settings";
+                color: est.has-hover ? Tok.text : Tok.soft;
+                animate color { duration: est.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+                font-size: 13.5px * root.cpd;
+                font-weight: 700;
+                est := TouchArea {
+                    x: -10px * root.cpd;
+                    y: -6px * root.cpd;
+                    width: parent.width + 20px * root.cpd;
+                    height: parent.height + 12px * root.cpd;
+                    mouse-cursor: pointer;
+                    clicked => { root.engine-settings(); }
+                }
+            }
+            for s[i] in root.engine-sets: VisSetRow {
+                y: root.cp-engine-sets-y - root.cp-engine-y + 9px * root.cpd + i * 44px * root.cpd;
+                width: parent.width;
+                height: 44px * root.cpd;
+                d: root.cpd;
+                name-w: 200px;
+                to-edge: true;
+                set: s;
+                enabled: root.engine-sets-on[i];
+                option(j) => { root.engine-option(i, j); }
+            }
+        }
+
+        // ---- Sound and Subtitles panels: rows laid out by Rust ----
+        EntryList {
+            visible: root.has-file && root.audio-panel > 0.001;
+            x: root.ap-x;
+            y: root.ap-y;
+            width: root.ap-w;
+            height: root.ap-h;
+            opacity: root.audio-panel;
+            d: root.d;
+            menu: false;
+            entries: root.audio-entries;
+            scrolls: root.ap-full > root.ap-h + 0.5px;
+            scroll: self.scrolls ? root.audio-scroll : 0;
+            wheel(dy) => { root.audio-wheel(dy); }
+            activate(i) => { root.audio-activate(i); }
+            seg(i, j) => { root.audio-seg(i, j); }
+            between(x, y) => { root.over-its-button(root.audio-anchor, root.ap-x + x, root.ap-y + y); }
+        }
+
+        // ---- control bar ----
+        // seek row on top; below it previous, play, next and volume on the
+        // left; Picture, subtitles, Sound, more and fullscreen on the right.
+        // (where a panel or a menu lies over its place it is out of the way,
+        // for a press too: it stands above them in the drawing's order, and an
+        // invisible bar took what was meant for the panel)
+        Rectangle {
+            visible: root.has-file && root.reveal-bottom > 0.001 && root.bar-behind-menu > 0.001;
+            x: root.bar-x;
+            y: root.bar-y;
+            width: root.bar-w;
+            height: root.bar-h;
+            opacity: root.reveal-bottom * root.bar-behind-menu;
+
+            // (and 10 d above it, where a press does nothing: one that slips
+            // off the seek line upwards must not pause the film)
+            TouchArea {
+                y: -root.bar-strip;
+                height: parent.height + root.bar-strip;
+                changed has-hover => { root.bar-hover(self.has-hover); }
+                scroll-event(e) => {
+                    root.wheel(e.delta-y);
+                    return accept;
+                }
+            }
+
+            // times: the first and the last icon line up with them
+            TimeCode {
+                x: 40px * root.d;
+                y: root.line-y - root.bar-y - 12.5px * root.d;
+                height: 24px * root.d;
+                d: root.d;
+                chars: root.time-chars;
+                clicked => { root.time-clicked(); }
+            }
+            end-time := TimeCode {
+                x: parent.width - 39px * root.d - self.width - root.vol-room;
+                y: root.line-y - root.bar-y - 12.5px * root.d;
+                height: 24px * root.d;
+                d: root.d;
+                chars: root.duration-chars;
+                ink: Tok.muted;
+                clicked => { root.time-clicked(); }
+            }
+            seek := Rectangle {
+                x: root.seek-x - root.bar-x;
+                y: root.seek-y - root.bar-y;
+                width: root.seek-w;
+                height: root.seek-line-h;
+                property <length> thick: (5px + 2px * root.seek-hover) * root.d;
+                property <float> waves: root.wave-on ? 1 : 0;
+                animate waves { duration: 250ms; easing: Ease.settle; }
+                // a song's waveform in the line's place: gold as far as it is
+                // heard
+                for v[i] in root.wave-on || seek.waves > 0.001 ? root.wave : []: Rectangle {
+                    x: i * parent.width / 160;
+                    width: max(1px, parent.width / 160 - 2px * root.d);
+                    height: (3px + v * 21px) * root.d;
+                    y: (parent.height - self.height) / 2;
+                    animate height { duration: 450ms; easing: Ease.settle; }
+                    border-radius: 1px * root.d;
+                    background: i < root.progress * 160 ? Tok.accent : Tok.text.with-alpha(0.26);
+                    opacity: seek.waves;
+                }
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: seek.thick;
+                    border-radius: self.height / 2;
+                    background: Tok.track;
+                    opacity: 1 - seek.waves;
+                }
+                Rectangle {
+                    x: 0px;
+                    y: (parent.height - self.height) / 2;
+                    height: seek.thick;
+                    width: max(self.height, parent.width * root.progress);
+                    border-radius: self.height / 2;
+                    background: Tok.accent;
+                    opacity: 1 - seek.waves;
+                }
+                // the part that loops: its stretch of the line lighter, and a
+                // bracket at each end
+                part := Rectangle {
+                    property <float> a: root.part-a-on ? 1 : 0;
+                    property <float> b: root.part-b-on ? 1 : 0;
+                    animate a, b { duration: Tok.ease-slow; easing: Ease.settle; }
+                    width: parent.width;
+                    height: parent.height;
+                    Rectangle {
+                        x: parent.width * root.part-a;
+                        y: (parent.height - self.height) / 2;
+                        width: parent.width * max(0, root.part-b - root.part-a);
+                        height: seek.thick;
+                        background: Tok.text.with-alpha(0.30);
+                        opacity: min(part.a, part.b);
+                    }
+                    for left in [true, false]: Rectangle {
+                        property <float> on: left ? part.a : part.b;
+                        property <length> tall: (seek.thick + 16px * root.d) * (0.4 + 0.6 * self.on);
+                        x: parent.width * (left ? root.part-a : root.part-b) - (left ? 0px : self.width);
+                        y: (parent.height - self.tall) / 2;
+                        width: 7px * root.d;
+                        height: self.tall;
+                        opacity: self.on;
+                        Rectangle {
+                            x: left ? 0px : parent.width - self.width;
+                            width: 3px * root.d;
+                            background: Tok.text;
+                        }
+                        for top in [true, false]: Rectangle {
+                            y: top ? 0px : parent.height - self.height;
+                            height: 3px * root.d;
+                            background: Tok.text;
+                        }
+                    }
+                }
+                for c in root.chapter-marks: Rectangle {
+                    x: parent.width * c - 1px * root.d;
+                    y: (parent.height - seek.thick - 6px * root.d) / 2;
+                    width: 2px * root.d;
+                    height: seek.thick + 6px * root.d;
+                    background: Tok.text.with-alpha(0.55);
+                }
+                // handle grows in with hover (spring), never pops
+                Rectangle {
+                    width: 15px * root.d * root.seek-hover;
+                    height: self.width;
+                    x: parent.width * root.progress - self.width / 2;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: self.width / 2;
+                    background: Tok.accent;
+                    opacity: 1 - seek.waves;
+                }
+                Rectangle {
+                    width: 2px * root.d;
+                    height: (seek.thick + 8px * root.d) * (1 - seek.waves) + 28px * root.d * seek.waves;
+                    x: parent.width * root.seek-hover-pos - 1px * root.d;
+                    y: (parent.height - self.height) / 2;
+                    opacity: root.seek-hover * 0.8;
+                    background: Tok.text;
+                }
+                // the hover itself (the line's thickening, the marker, the
+                // thumbnail) comes from the pointer's real position in Rust;
+                // this area only presses and drags
+                TouchArea {
+                    // (y said: an area taller than its parent is centred on it otherwise)
+                    y: 0px;
+                    height: root.seek-h;
+                    changed mouse-x => {
+                        if self.pressed { root.seek-drag(clamp(self.mouse-x / self.width, 0, 1)); }
+                    }
+                    // only the left button seeks; a right-click opens the
+                    // menu as anywhere else (it seeked once)
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { root.seek-drag(clamp(self.mouse-x / self.width, 0, 1)); }
+                        if e.button == PointerEventButton.left && e.kind == PointerEventKind.up { root.seek-release(clamp(self.mouse-x / self.width, 0, 1)); }
+                        if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                            root.context-menu(self.absolute-position.x - root.absolute-position.x + self.mouse-x, self.absolute-position.y - root.absolute-position.y + self.mouse-y);
+                        }
+                    }
+                }
+            }
+
+            // (one that has no room fades away and comes back the same way;
+            // chapters come with a file that has them)
+            for b[i] in root.buttons: BarButton {
+                property <float> shown: root.btn-shown(i) ? 1 : 0;
+                animate shown { duration: 180ms; easing: Ease.settle; }
+                visible: self.shown > 0.001;
+                opacity: self.shown;
+                b: b;
+                index: i;
+                play: i == 1;
+                size: i == 3 ? 36px * root.d : root.bs;
+                catch-w: root.btn-w(i);
+                catch-h: root.bs;
+                icon: (i == 1 ? 36px : i == 3 ? 26px : 30px) * root.d;
+                x: root.btn-x(i) - root.bar-x + (self.catch-w - self.size) / 2;
+                y: root.btn-top(i) - root.bar-y + (root.bs - self.size) / 2;
+                hover(idx, h) => { root.button-hover(idx, h); }
+                press(idx, p) => { root.button-press(idx, p); }
+                clicked(idx) => { root.button-clicked(idx); }
+                alt(idx) => { root.button-alt(idx); }
+            }
+            // the volume: caught in the whole height of its row (nothing lies
+            // over or under it now). Its line and number give way to the
+            // words when the level is set elsewhere ("Bit-perfect")
+            volume := Rectangle {
+                property <float> own: root.volume-locked ? 0 : 1;
+                animate own { duration: 250ms; easing: Ease.settle; }
+                y: root.line-y - root.bar-y - root.bs / 2;
+                height: root.bs;
+                Track {
+                    visible: root.vol-line * volume.own > 0.001;
+                    opacity: root.vol-line * clamp(volume.own * 1.8 - 0.8, 0, 1);
+                    x: root.vol-x - root.bar-x;
+                    width: root.vol-w;
+                    d: root.d;
+                    up: self.height / 2;
+                    down: self.height / 2;
+                    value: root.volume-frac;
+                    enabled: !root.volume-locked;
+                    mark: root.volume-mark;
+                    set(v, fin) => { root.volume-set(v, fin); }
+                    reset => { root.volume-reset(); }
+                }
+                // (each is gone before the other, or the line, comes in its place)
+                Text {
+                    property <float> in: root.vol-num * clamp(volume.own * 1.8 - 0.8, 0, 1);
+                    visible: self.in > 0.001;
+                    opacity: clamp(self.in * 1.8 - 0.8, 0, 1);
+                    x: root.vol-x - root.bar-x;
+                    width: parent.width - 39px * root.d - self.x;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    text: root.volume-text;
+                    color: root.volume-home ? Tok.accent : Tok.muted;
+                    animate color { duration: Tok.ease; easing: Ease.settle; }
+                    font-size: 15px * root.d;
+                    font-weight: 600;
+                }
+                Text {
+                    property <float> in: root.vol-line * clamp(0.8 - volume.own * 1.8, 0, 0.8) / 0.8;
+                    visible: self.in > 0.001;
+                    opacity: self.in;
+                    x: root.vol-x - root.bar-x;
+                    width: parent.width - 39px * root.d - self.x;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    text: root.volume-word;
+                    color: Tok.text;
+                    font-size: 15px * root.d;
+                    font-weight: 700;
+                }
+                // a double-click on the number returns to 100 % too
+                TouchArea {
+                    visible: root.vol-num > 0.5 && !root.volume-locked;
+                    x: parent.width - 91px * root.d;
+                    width: 52px * root.d;
+                    double-clicked => { root.volume-reset(); }
+                }
+            }
+        }
+
+        // ---- tooltip: the hovered button's name, key and words ----
+        Rectangle {
+            visible: root.tip > 0.001 && root.tip-index >= 0;
+            x: root.tip-x;
+            y: root.tip-y;
+            width: root.tip-w;
+            height: root.tip-h;
+            opacity: root.tip;
+            tip-name-t := Text {
+                x: 16px * root.d;
+                height: parent.height;
+                vertical-alignment: center;
+                text: root.tip-name;
+                color: Tok.text;
+                font-size: 14px * root.d;
+                font-weight: 700;
+            }
+            tip-other-t := Text {
+                visible: false;
+                text: root.tip-other;
+                font-size: 14px * root.d;
+                font-weight: 700;
+            }
+            tip-rest := HorizontalLayout {
+                alignment: start;
+                x: tip-name-t.x + root.tip-name-w + 10px * root.d;
+                height: parent.height;
+                spacing: 0px;
+                if root.tip-keys != "": Text {
+                    vertical-alignment: center;
+                    text: root.tip-keys;
+                    color: Tok.soft;
+                    font-size: 13.5px * root.d;
+                    font-weight: 800;
+                }
+                if root.tip-hint != "": Text {
+                    vertical-alignment: center;
+                    text: root.tip-hint;
+                    color: Tok.muted;
+                    font-size: 13.5px * root.d;
+                    font-weight: 600;
+                }
+            }
+        }
+
+        // ---- toast (volume, speed, tracks, screenshots), over the panels ----
+        if root.toast-over > 0.001 && root.toast > 0.001: Ground {
+            x: root.toast-x;
+            y: root.toast-y;
+            width: root.toast-w;
+            height: root.toast-h;
+            opacity: root.toast * min(1, root.toast-over);
+            border-radius: 12px * root.d;
+            d: root.d;
+        }
+        Rectangle {
+            visible: root.toast > 0.001;
+            x: root.toast-x;
+            y: root.toast-y;
+            width: root.toast-w;
+            height: root.toast-h;
+            opacity: root.toast;
+            toast-label := Text {
+                x: 24px * root.d;
+                width: parent.width - 48px * root.d;
+                overflow: elide;
+                height: parent.height;
+                vertical-alignment: center;
+                text: root.toast-text;
+                color: Tok.text;
+                font-size: 15px * root.d;
+                font-weight: 600;
+            }
+        }
+
+        // ---- the menu and its submenu (topmost) ----
+        // (over the playlist: a ground of its own, since the glass lies
+        // under the list's words)
+        if root.menu-over > 0.001 && root.menu > 0.001: Ground {
+            x: root.menu-x;
+            y: root.menu-y;
+            width: root.menu-w;
+            height: root.menu-h;
+            opacity: root.menu * min(1, root.menu-over);
+            d: root.d;
+        }
+        EntryList {
+            visible: root.menu > 0.001;
+            x: root.menu-x;
+            y: root.menu-y;
+            width: root.menu-w;
+            height: root.menu-h;
+            opacity: root.menu;
+            d: root.menu-d;
+            menu: true;
+            entries: root.menu-entries;
+            open-sub: root.menu-open-sub;
+            hi-y: root.menu-hi-y;
+            hi-h: root.menu-hi-h;
+            hi-a: root.menu-hi-a;
+            activate(i) => { root.menu-activate(i); }
+            hover(i) => { root.menu-hover(i); }
+            hover-row(i) => { root.menu-hi-at(0, i); }
+        }
+        if root.sub-over > 0.001 && root.menu > 0.001 && root.submenu > 0.001: Ground {
+            x: root.sub-x;
+            y: root.sub-y;
+            width: root.sub-w;
+            height: root.sub-h;
+            opacity: root.submenu * root.menu * min(1, root.sub-over);
+            d: root.d;
+        }
+        EntryList {
+            visible: root.menu > 0.001 && root.submenu > 0.001;
+            x: root.sub-x;
+            y: root.sub-y;
+            width: root.sub-w;
+            height: root.sub-h;
+            opacity: root.submenu * root.menu;
+            d: root.sub-d;
+            menu: true;
+            entries: root.sub-entries;
+            hi-y: root.sub-hi-y;
+            hi-h: root.sub-hi-h;
+            hi-a: root.sub-hi-a;
+            activate(i) => { root.sub-activate(i); }
+            hover-row(i) => { root.menu-hi-at(1, i); }
+        }
+
+        // ---- the announcement card: once, over the start screen only, which
+        // stays in place dimmed to 45 %. The player's dark glass in every
+        // theme; no gold. ----
+        Rectangle {
+            visible: root.ann-dim > 0.001 || root.ann-show > 0.001;
+            width: root.width;
+            height: root.height;
+            background: #000000.with-alpha(0.55 * root.ann-dim);
+            // nothing under the card answers while it is up
+            TouchArea { }
+        }
+        Rectangle {
+            visible: root.ann-show > 0.001;
+            x: root.ann-x;
+            // it fades where it stays: its words would hop from pixel to
+            // pixel if it rose into its place
+            y: root.ann-y;
+            width: root.ann-w;
+            height: root.ann-h;
+            opacity: root.ann-show;
+            border-radius: 14px * root.d;
+            background: #14161a;
+            drop-shadow-offset-y: 30px * root.d;
+            drop-shadow-blur: 80px * root.d;
+            drop-shadow-color: rgba(0, 0, 0, 0.55);
+            Rectangle {
+                width: parent.width;
+                height: parent.height;
+                border-radius: parent.border-radius;
+                clip: true;
+                // the announcement's picture, clipped by the card's corners with no
+                // second edge over it
+                Image {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: root.ann-art-h;
+                    source: root.ann-art;
+                    image-fit: cover;
+                }
+                Text {
+                    x: 24px * root.d;
+                    y: root.ann-art-h + 24px * root.d;
+                    width: parent.width - 48px * root.d;
+                    height: 32px * root.d;
+                    vertical-alignment: center;
+                    text: root.ann-title;
+                    color: Tok.text;
+                    font-size: 26px * root.d;
+                    font-weight: 800;
+                    letter-spacing: -0.52px * root.d;
+                    overflow: elide;
+                }
+                ann-text-l := VerticalLayout {
+                    visible: root.ann-text != "";
+                    x: 24px * root.d;
+                    y: root.ann-art-h + 62px * root.d;
+                    width: parent.width - 48px * root.d;
+                    height: self.preferred-height;
+                    Text {
+                        text: root.ann-text;
+                        color: Tok.soft;
+                        font-size: 15.5px * root.d;
+                        wrap: word-wrap;
+                    }
+                }
+                ann-b0 := AnnButton {
+                    visible: root.ann-links.length > 0;
+                    x: 24px * root.d;
+                    y: parent.height - 64px * root.d;
+                    d: root.d;
+                    text: root.ann-links.length > 0 ? root.ann-links[0] : "";
+                    clicked => { root.ann-link(0); }
+                }
+                ann-b1 := AnnButton {
+                    visible: root.ann-links.length > 1;
+                    x: 24px * root.d + (root.ann-links.length > 0 ? ann-b0.width + 8px * root.d : 0px);
+                    y: parent.height - 64px * root.d;
+                    d: root.d;
+                    text: root.ann-links.length > 1 ? root.ann-links[1] : "";
+                    clicked => { root.ann-link(1); }
+                }
+                // "Not now": plain words at the right; Esc does the same
+                ann-later := Rectangle {
+                    x: parent.width - 24px * root.d - self.width;
+                    y: parent.height - 64px * root.d;
+                    width: later-t.preferred-width + 12px * root.d;
+                    height: 40px * root.d;
+                    later-t := Text {
+                        x: 6px * root.d;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: "Not now";
+                        color: later-ta.has-hover ? Tok.text : Tok.soft;
+                        animate color { duration: later-ta.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+                        font-size: 14.5px * root.d;
+                        font-weight: 700;
+                    }
+                    later-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.ann-later(); }
+                    }
+                }
+            }
+        }
+    }
+}

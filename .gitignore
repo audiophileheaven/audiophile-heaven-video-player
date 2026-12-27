@@ -1,0 +1,4 @@
+/target/
+/build/
+/packaging/arch/*/
+/packaging/arch/*.pkg.tar*

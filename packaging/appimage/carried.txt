@@ -1,0 +1,18 @@
+libmpv.so.2|mpv 0.42.0|GPL-2.0-or-later|/w/libraries/mpv-0.42.0/LICENSE.GPL
+libavcodec.so.63|FFmpeg 9.1, built with --enable-gpl --enable-version3|GPL-3.0-or-later|/w/libraries/ffmpeg-9.1/COPYING.GPLv3
+libavformat.so.63|FFmpeg 9.1|GPL-3.0-or-later|/w/libraries/ffmpeg-9.1/COPYING.GPLv3
+libavutil.so.61|FFmpeg 9.1|GPL-3.0-or-later|/w/libraries/ffmpeg-9.1/COPYING.GPLv3
+libavfilter.so.12|FFmpeg 9.1|GPL-3.0-or-later|/w/libraries/ffmpeg-9.1/COPYING.GPLv3
+libavdevice.so.63|FFmpeg 9.1|GPL-3.0-or-later|/w/libraries/ffmpeg-9.1/COPYING.GPLv3
+libswscale.so.10|FFmpeg 9.1|GPL-3.0-or-later|/w/libraries/ffmpeg-9.1/COPYING.GPLv3
+libswresample.so.7|FFmpeg 9.1|GPL-3.0-or-later|/w/libraries/ffmpeg-9.1/COPYING.GPLv3
+libdav1d.so.7|dav1d 1.5.4|BSD-2-Clause|/w/libraries/dav1d-1.5.4/COPYING
+libbz2.so.1.0|bzip2 1.0.8, Ubuntu's package|bzip2 licence (BSD-like)|/usr/share/doc/libbz2-1.0/copyright
+liblzma.so.5|liblzma 5.2.5, Ubuntu's package|public domain|/usr/share/doc/liblzma5/copyright
+in-libmpv|libplacebo 7.387.0|LGPL-2.1-or-later|/w/libraries/libplacebo-7.387.0/LICENSE
+in-libmpv|libass 0.17.5|ISC|/w/libraries/libass-0.17.5/COPYING
+in-libmpv|HarfBuzz 15.2.0|MIT|/w/libraries/harfbuzz-15.2.0/COPYING
+in-libmpv|FriBidi 1.0.18|LGPL-2.1-or-later|/w/libraries/fribidi-1.0.18/COPYING
+in-libmpv|libunibreak 8.0.1|zlib|/w/libraries/libunibreak-8.0.1/LICENCE
+in-libmpv|LittleCMS 2.20|MIT|/w/libraries/lcms2-2.20/LICENSE
+in-libmpv|uchardet 0.0.8|MPL-1.1 or GPL-2.0-or-later or LGPL-2.1-or-later|/w/libraries/uchardet-0.0.8/COPYING

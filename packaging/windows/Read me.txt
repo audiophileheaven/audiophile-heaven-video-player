@@ -1,0 +1,24 @@
+Audiophile Heaven Video Player for Windows, a test version
+
+Start: double-click "Audiophile Heaven Video Player.exe", then drop a video on the window, or right-click for the menu.
+Keep the files of this folder together. To be rid of it: if you put it in with the installer, take it away in Windows' settings (Apps);
+if you unpacked the folder yourself, delete it, nothing else is changed on your computer.
+Settings are kept in %APPDATA%\audiophile-heaven-video-player.
+
+Windows may say "Windows protected your PC", because this program is not signed yet: More info, Run anyway.
+
+It needs Windows 10 or 11 on a 64-bit Intel or AMD processor (not tried on ARM) and a graphics card with OpenGL 3.3; Smooth motion
+and the Vision Engine (new frames between the film's own) need OpenGL 4.5.
+
+Nobody has run it on a real Windows PC with a graphics card and sound yet. Please tell us how it went:
+https://github.com/audiophileheaven/audiophile-heaven-video-player or audiophileheavenreviews@gmail.com
+
+This is free software: GNU GPL, version 3. The licences of its parts are in the folder "licenses".
+
+Subtitles in old encodings (Windows-1250, 1251, GBK and so on) are recognised by themselves. The video can be corrected
+by the screen's colour profile: Settings, Picture.
+What it is built from, for whoever wants the source: licenses\Sources.txt
+
+Portions of this software are copyright (c) 2026 The FreeType Project (www.freetype.org). All rights reserved.
+This software is based in part on the work of the Independent JPEG Group.
+This software uses libraries from the FFmpeg project under the LGPLv2.1.

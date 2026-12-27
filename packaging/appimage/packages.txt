@@ -1,0 +1,7 @@
+# What the Ubuntu 22.04 folder gets (build.sh)
+build-essential pkg-config cmake python3 ninja-build nasm binutils patchelf file gperf
+zlib1g-dev libbz2-dev liblzma-dev libffi-dev libexpat1-dev libfontconfig-dev libfreetype-dev libdbus-1-dev
+libasound2-dev libpulse-dev
+libgl-dev libegl-dev libgles-dev libglx-dev libgbm-dev libdrm-dev libva-dev libvdpau-dev
+libwayland-dev wayland-protocols libxkbcommon-dev
+libx11-dev libxext-dev libxpresent-dev libxrandr-dev libxss-dev libxfixes-dev libx11-xcb-dev libxcb1-dev libxcb-shm0-dev libxcb-xfixes0-dev libxcb-shape0-dev

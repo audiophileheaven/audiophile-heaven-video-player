@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Design tokens. `light` runs 0 (dark) .. 1 (light) on a spring from Rust, so a
+// theme change dissolves instead of swapping.
+
+export global Tok {
+    in property <float> light: 0;
+    // interface size: follows the window (1 at a 1600x900 logical window,
+    // 2.4 at 3840x2160 logical, never below 0.85), times the user's
+    // "interface size" setting; set from Rust
+    in property <float> u: 1;
+    // the app's name on screen, set from Rust (src/brand.rs: one place)
+    in property <string> app-name;
+    out property <color> text: #f2f3f5.mix(#14161a, 1 - light);
+    out property <color> muted: #9ea6b0.mix(#5b616b, 1 - light);
+    // unchosen names and values
+    out property <color> soft: #c5cad1.mix(#343840, 1 - light);
+    // open or selected: the lighter surface's only meaning
+    out property <color> sel: rgba(255, 255, 255, 0.10).mix(rgba(20, 22, 26, 0.07), 1 - light);
+    // where a control lives (choice track, field, search, button); never a state
+    out property <color> quiet: rgba(255, 255, 255, 0.05).mix(rgba(20, 22, 26, 0.05), 1 - light);
+    // slider and switch fills
+    out property <color> fill: rgba(242, 243, 245, 0.85).mix(rgba(20, 22, 26, 0.72), 1 - light);
+    // settings side list
+    out property <color> side: #16181d.mix(#eaecef, 1 - light);
+    // gold accents in the DARK settings only (one or two a page; none in the
+    // light theme, where it becomes plain ink)
+    out property <color> gold-dark: #ffd47a.mix(#14161a, 1 - light);
+    // gold for words and states only; bronze in light mode
+    out property <color> accent: #ffd47a.mix(#8a6a3b, 1 - light);
+    out property <color> track: rgba(255, 255, 255, 0.16).mix(rgba(20, 22, 26, 0.18), 1 - light);
+    out property <color> halo: rgba(255, 255, 255, 1).mix(rgba(20, 22, 26, 1), 1 - light);
+    // the player's glass stays dark in every theme
+    out property <color> chip: rgba(20, 22, 26, 0.86);
+    out property <color> window-bg: #1a1d22.mix(#f4f5f7, 1 - light);
+    out property <color> raised: #22262c.mix(#ffffff, 1 - light);
+    out property <color> line: rgba(255, 255, 255, 0.08).mix(rgba(20, 22, 26, 0.10), 1 - light);
+    // motion for small state changes (hover, selected, checked): one place
+    // for every .slint file; springs live in crates/ah-motion
+    // zero speed at the start and at the end (never snaps, never jolts)
+    // (the easing curve itself is Ease.settle below: an exported global
+    // cannot carry an easing property in Slint's public API)
+    // hovering (the website's: 0.3 s in, 0.45 s out), set from Rust by
+    // Settings, "How buttons and menus move"
+    in property <duration> hover-in: 300ms;
+    in property <duration> hover-out: 450ms;
+    // in a list, leaving a row for the next one: nothing trails the pointer
+    out property <duration> hover-pass: 90ms;
+    out property <duration> ease: 140ms;
+    out property <duration> ease-fast: 120ms;
+    out property <duration> ease-slow: 160ms;
+    out property <duration> release: 250ms;      // back to rest after a press
+    // press feel (press sinks and lightens, release springs back without
+    // overshoot; the springs are ah-motion PRESS / RELEASE)
+    out property <float> press-plate: 0.97;   // the button's plate sinks to 97 %
+    out property <float> press-glyph: 0.94;   // its glyph a little more
+    out property <float> press-light: 0.04;   // and the plate lightens 4 %
+    out property <float> hover-grow: 0.06;    // hover lifts the glyph 6 %
+    out property <length> panel-radius: 12px;
+    out property <length> chip-radius: 8px;
+}
+
+// The house easing curve, outside Tok because Tok is exported to Rust and
+// Slint 1.19's public API has no easing type (the build warned
+// "Properties of type easing are not supported yet for public API").
+export global Ease {
+    // zero speed at the start and at the end (never snaps, never jolts)
+    out property <easing> settle: cubic-bezier(0.4, 0, 0.2, 1);
+}

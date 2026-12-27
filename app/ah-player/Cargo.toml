@@ -1,0 +1,44 @@
+[package]
+name = "ah-player"
+description = "Audiophile Heaven Video Player (desktop)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ah-video = { path = "../../crates/ah-video" }
+ah-motion = { path = "../../crates/ah-motion" }
+ah-interp = { path = "../../crates/ah-interp" }
+ah-comb = { path = "../../crates/ah-comb" }
+# what is asked of the desktop and the system
+ah-platform = { path = "../../crates/ah-platform" }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "unstable-winit-030"] }
+# our copy (third_party): what to do when the video memory is full
+i-slint-renderer-femtovg = { version = "=1.19.1", default-features = false, features = ["opengl"] }
+heaven-vis = { path = "../../crates/heaven-vis" }
+ab_glyph = "0.2"
+tiny-skia = { version = "0.12", default-features = false, features = ["std"] }
+glow = "0.16"
+png = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+ureq = { version = "3.5", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+image = { version = "0.25", default-features = false, features = ["webp", "jpeg", "png"] }
+
+[build-dependencies]
+slint-build = "=1.19.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+# xdg_activation_v1 (bring the window to the front; raise.rs); already in
+# the tree through winit, same version
+wayland-protocols = { version = "0.32", default-features = false, features = ["client", "staging"] }
+# _NET_ACTIVE_WINDOW on X11 (raise.rs); already in the tree through winit
+x11-dl = "2.21"
+# colord, for the screen's colour profile (screen_profile.rs); as in ah-platform
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
+libc = "0.2"

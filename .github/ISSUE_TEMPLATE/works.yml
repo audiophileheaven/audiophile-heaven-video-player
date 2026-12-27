@@ -1,0 +1,22 @@
+name: It works here
+description: Tell us where the player runs well, above all with an AMD or Intel card
+labels: [tried]
+body:
+  - type: input
+    id: system
+    attributes:
+      label: Your system
+      description: Linux and its version, desktop, Wayland or X11
+    validations:
+      required: true
+  - type: input
+    id: card
+    attributes:
+      label: Graphics card and driver
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you try?
+      description: Kinds of films, the Vision Engine, sound on a DAC, anything that was not as good as the rest

@@ -1,0 +1,63 @@
+[package]
+name = "ah-platform"
+description = "What the Audiophile Heaven desktop apps ask of the operating system, with one meaning on every system"
+version = "0.1.0"
+edition.workspace = true
+# (its own, wherever it is copied: the workspace here is GPL)
+license = "MPL-2.0"
+rust-version.workspace = true
+publish = false
+
+[features]
+default = ["desktop", "unicode"]
+# The parts that talk to the desktop: links, the file manager, file choosers, the theme, keep awake, media controls,
+# eject. Linux: D-Bus (zbus, already in the player). Windows: more of the `windows` crate.
+desktop = [
+    "dep:zbus",
+    "windows/Foundation_Collections",
+    "windows/Media",
+    "windows/Storage_Streams",
+    "windows/Win32_System_Power",
+    "windows/Win32_System_Registry",
+    "windows/Win32_System_SystemServices",
+    "windows/Win32_System_WinRT",
+    "windows/Win32_UI_Shell_Common",
+]
+# Comparison keys that know both spellings of an accent (icu_normalizer, already in the player through Slint).
+unicode = ["dep:icu_normalizer"]
+
+[dependencies]
+icu_normalizer = { version = "2.4", optional = true, default-features = false, features = ["compiled_data"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# the version and features the player already builds
+zbus = { version = "5.19", optional = true, default-features = false, features = ["async-io", "blocking-api"] }
+
+[target.'cfg(windows)'.dependencies]
+# the version Slint already builds
+windows = { version = "0.62", features = [
+    "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_WNet",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_ProcessStatus",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[package.metadata.docs.rs]
+all-features = true

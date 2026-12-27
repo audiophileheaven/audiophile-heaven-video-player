@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Audiophile Heaven Video Player
+GenericName=Video Player
+Comment=Plays films and music videos, with care for the picture and bit-perfect sound
+Exec=ah-player %U
+TryExec=ah-player
+Icon=com.audiophile_heaven.VideoPlayer
+Terminal=false
+StartupNotify=true
+StartupWMClass=com.audiophile_heaven.VideoPlayer
+Categories=AudioVideo;Video;Player;
+Keywords=video;player;movie;film;anime;mpv;clarity;
+MimeType=video/mp4;video/x-m4v;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/avi;video/x-ms-wmv;video/x-ms-asf;video/x-flv;video/mpeg;video/x-mpeg2;video/mp2t;video/vnd.avi;video/ogg;video/x-ogm+ogg;video/3gpp;video/3gpp2;video/x-theora+ogg;video/dv;video/vnd.rn-realvideo;video/x-matroska-3d;video/av1;video/h264;video/h265;application/x-matroska;

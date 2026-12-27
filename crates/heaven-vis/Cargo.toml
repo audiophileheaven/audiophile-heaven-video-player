@@ -1,0 +1,14 @@
+# heaven-vis, the sound analysis behind the visualizers: our own code under
+# MPL-2.0, kept as its own crate so its files keep their licence. Its WASM
+# binding (src/wasm.rs, feature "wasm") is left out.
+[package]
+name = "heaven-vis"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+rust-version.workspace = true
+description = "Audiophile Heaven visualizer analysis: calibrated bands, VU/PPM/true-peak meters, onsets, stereo and the stage maps, timestamped by sample index"
+publish = false
+
+[dependencies]
+realfft = "3.5"

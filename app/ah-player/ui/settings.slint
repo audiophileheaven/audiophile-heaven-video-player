@@ -1,0 +1,962 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The settings window.
+//
+// Pages in a side list, group cards on the raised surface, every row drawn
+// from one table in src/settings_ui.rs (so search reaches every row and a
+// row looks the same on its page and in the results). Each change is saved
+// and applied at once.
+//
+// One meaning for the lighter surface (Tok.sel): open or selected. Hover
+// brightens text only. Gold (Tok.gold-dark, plain ink in the light theme)
+// marks at most two things a page: the current page in the side list (text
+// and a slim marker) and the choice in use on the page's first choice row.
+// Motion: every state change eases from rest and settles (Ease.settle);
+// the side list's plate and marker glide; a help text opens by growing.
+
+import { Palette } from "std-widgets.slint";
+import { Tok, Ease } from "tokens.slint";
+
+// Kept for player.slint's re-export (the decoder list's type).
+export struct HwChoice {
+    label: string,
+    reason: string,
+    enabled: bool,
+}
+
+// One row. kind: 0 switch, 1 slider, 2 choice, 3 field, 4 button,
+// 5 read-only value (keys, mouse, about).
+export struct SetRow {
+    kind: int,
+    label: string,
+    hint: string,
+    help: string,
+    // switch state; for a field: the placeholder is the value in use
+    on: bool,
+    enabled: bool,
+    // slider (value in stored units; shown as value * scale + unit)
+    value: float,
+    min: float,
+    max: float,
+    step: float,
+    scale: float,
+    decimals: int,
+    unit: string,
+    // choice
+    options: [string],
+    disabled: [bool],
+    index: int,
+    // field text, button text, read-only value
+    text: string,
+    placeholder: string,
+    // a switch shown in its group card's header (the card's own on/off)
+    header: bool,
+    // a button that opens the browser: the ↗ after its text
+    link: bool,
+    // a second button on the same row (the announcement's two links)
+    text2: string,
+}
+
+// Search marks: the same texts with the match underlined and brighter.
+export struct SetMarks {
+    label: styled-text,
+    hint: styled-text,
+    text: styled-text,
+    options: [styled-text],
+}
+
+// A group card: its title and its rows (indices into `rows`); `marks` is
+// filled only for search results, one per row.
+export struct SetGroup {
+    title: string,
+    rows: [int],
+    marks: [SetMarks],
+    // the row whose switch sits in the header, -1 for none
+    header: int,
+}
+
+// A side-list entry; `count` is shown only for search results.
+export struct SetNav {
+    title: string,
+    icon: int,
+    count: string,
+}
+
+// Line icons (24 px box, 1.7 px stroke).
+component NavIcon inherits Rectangle {
+    in property <int> kind;
+    in property <color> ink;
+    property <length> sw: 1.7px * self.width / 24px;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.ink;
+        stroke-width: root.sw;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        fill: transparent;
+        commands: root.kind == 0 ? "M 3.5 12 A 8.5 8.5 0 1 0 20.5 12 A 8.5 8.5 0 1 0 3.5 12 Z"
+            : root.kind == 1 ? "M 4.5 8 L 12.5 8 M 16.5 8 L 19.5 8 M 4.5 16 L 7.5 16 M 11.5 16 L 19.5 16 M 12.5 8 A 2 2 0 1 0 16.5 8 A 2 2 0 1 0 12.5 8 Z M 7.5 16 A 2 2 0 1 0 11.5 16 A 2 2 0 1 0 7.5 16 Z"
+            : root.kind == 2 ? "M 4 12 A 8 8 0 1 0 20 12 A 8 8 0 1 0 4 12 Z M 12 7.6 A 4.4 4.4 0 0 0 12 16.4"
+            : root.kind == 3 ? "M 5 10 L 5 14 M 8.5 7.5 L 8.5 16.5 M 12 5 L 12 19 M 15.5 8 L 15.5 16 M 19 10 L 19 14"
+            : root.kind == 4 ? "M 6 6 L 18 6 A 2 2 0 0 1 20 8 L 20 16 A 2 2 0 0 1 18 18 L 6 18 A 2 2 0 0 1 4 16 L 4 8 A 2 2 0 0 1 6 6 Z M 7 12.5 L 10.5 12.5 M 12.5 12.5 L 17 12.5 M 7 15 L 14 15"
+            : root.kind == 5 ? "M 4 6.5 L 15 6.5 M 4 11.5 L 15 11.5 M 4 16.5 L 11 16.5 M 17.5 14 L 21 16.5 L 17.5 19 Z"
+            : root.kind == 6 ? "M 6 6 L 18 6 A 3 3 0 0 1 21 9 L 21 15 A 3 3 0 0 1 18 18 L 6 18 A 3 3 0 0 1 3 15 L 3 9 A 3 3 0 0 1 6 6 Z M 7 10 L 8 10 M 11 10 L 12 10 M 15 10 L 16 10 M 8 14 L 16 14"
+            : root.kind == 7 ? "M 6.5 5 L 17.5 5 A 3 3 0 0 1 20.5 8 L 20.5 16 A 3 3 0 0 1 17.5 19 L 6.5 19 A 3 3 0 0 1 3.5 16 L 3.5 8 A 3 3 0 0 1 6.5 5 Z M 3.5 9 L 20.5 9"
+            : root.kind == 8 ? "M 3.5 12 A 8.5 8.5 0 1 0 20.5 12 A 8.5 8.5 0 1 0 3.5 12 Z M 12 11 L 12 16 M 12 8 L 12.01 8"
+            : "M 4.5 10.5 A 6 6 0 1 0 16.5 10.5 A 6 6 0 1 0 4.5 10.5 Z M 15 15 L 20 20";
+    }
+    // the filled parts (play triangle, the picture's half disc); the same
+    // stroke width keeps them on the outline's grid
+    if root.kind == 0 || root.kind == 2: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: transparent;
+        stroke-width: root.sw;
+        fill: root.ink;
+        commands: root.kind == 0 ? "M 10.4 8.6 L 15.6 12 L 10.4 15.4 Z" : "M 12 7.6 A 4.4 4.4 0 0 1 12 16.4 Z";
+    }
+}
+
+// On / off: the knob glides from rest and settles.
+component Switch inherits Rectangle {
+    in property <bool> on;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    width: 44px;
+    height: 25px;
+    border-radius: 12.5px;
+    opacity: root.enabled ? 1 : 0.45;
+    background: root.on ? Tok.fill : Tok.track;
+    animate background { duration: Tok.ease-slow; easing: Ease.settle; }
+    Rectangle {
+        x: root.on ? 22px : 3px;
+        y: 3px;
+        width: 19px;
+        height: 19px;
+        border-radius: 9.5px;
+        background: root.on ? Tok.window-bg : Tok.muted;
+        animate x, background { duration: Tok.ease-slow; easing: Ease.settle; }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.on); }
+    }
+}
+
+// A track, its fill and a knob, with the value beside it. While the pointer
+// holds it the knob is under the pointer; a click elsewhere glides there.
+component Slider inherits HorizontalLayout {
+    in property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in property <float> step: 0;
+    in property <float> scale: 1;
+    in property <int> decimals: 0;
+    in property <string> unit;
+    // the stops' own names, when it has them (the value is a stop's number)
+    in property <[string]> stops;
+    in property <bool> enabled: true;
+    callback released(float);
+    property <bool> held;
+    property <bool> moving;
+    property <float> local;
+    property <float> shown: root.held ? root.local : root.value;
+    property <float> frac: clamp((root.shown - root.minimum) / max(0.0001, root.maximum - root.minimum), 0, 1);
+    function at(x: length, w: length) -> float {
+        let v = root.minimum + clamp(x / w, 0, 1) * (root.maximum - root.minimum);
+        return root.step > 0 ? clamp(root.minimum + round((v - root.minimum) / root.step) * root.step, root.minimum, root.maximum) : v;
+    }
+    spacing: 14px;
+    alignment: end;
+    opacity: root.enabled ? 1 : 0.45;
+    track := Rectangle {
+        width: 200px;
+        height: 25px;
+        Rectangle {
+            y: (parent.height - 5px) / 2;
+            height: 5px;
+            border-radius: 2.5px;
+            background: Tok.track;
+        }
+        Rectangle {
+            x: 0;
+            y: (parent.height - 5px) / 2;
+            height: 5px;
+            width: parent.width * root.frac;
+            border-radius: 2.5px;
+            background: Tok.fill;
+            animate width { duration: root.moving ? 0ms : Tok.ease; easing: Ease.settle; }
+        }
+        Rectangle {
+            x: parent.width * root.frac - 7.5px;
+            y: (parent.height - 15px) / 2;
+            width: 15px;
+            height: 15px;
+            border-radius: 7.5px;
+            background: Tok.text;
+            animate x { duration: root.moving ? 0ms : Tok.ease; easing: Ease.settle; }
+        }
+        TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    root.local = root.at(self.mouse-x, self.width);
+                    root.held = true;
+                    root.moving = false;
+                }
+                if e.kind == PointerEventKind.up && root.held {
+                    root.local = root.at(self.mouse-x, self.width);
+                    root.released(root.local);
+                    root.held = false;
+                    root.moving = false;
+                }
+            }
+            moved => {
+                if root.held {
+                    root.moving = true;
+                    root.local = root.at(self.mouse-x, self.width);
+                }
+            }
+        }
+    }
+    Text {
+        width: 60px;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+        text: root.stops.length > 0 ? root.stops[round(root.shown)] : (root.decimals == 0 ? round(root.shown * root.scale) : round(root.shown * root.scale * 10) / 10) + root.unit;
+        color: Tok.muted;
+        font-size: 14px;
+        font-weight: 600;
+    }
+}
+
+// Every option visible on one quiet track; the one in use on the lighter
+// surface. Options this machine cannot use are greyed.
+component Choice inherits Rectangle {
+    in property <[string]> options;
+    in property <[bool]> disabled;
+    in property <int> index;
+    in property <bool> gold;
+    in property <bool> marked;
+    in property <[styled-text]> marks;
+    // greyed as a whole (the engine's rows while it is not chosen)
+    in property <bool> enabled: true;
+    callback picked(int);
+    background: Tok.quiet;
+    border-radius: 10px;
+    opacity: root.enabled ? 1 : 0.45;
+    animate opacity { duration: Tok.ease; easing: Ease.settle; }
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for o[i] in root.options: Rectangle {
+            property <bool> on: i == root.index;
+            property <bool> off: root.disabled[i];
+            property <color> ink: self.on ? (root.gold ? Tok.gold-dark : Tok.text) : self.off ? Tok.muted : (ta.has-hover ? Tok.text : Tok.soft);
+            border-radius: 8px;
+            background: self.on ? Tok.sel : Tok.sel.with-alpha(0);
+            animate background { duration: Tok.ease; easing: Ease.settle; }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 7px;
+                padding-bottom: 7px;
+                if !root.marked: Text {
+                    text: o;
+                    color: ink;
+                    opacity: off ? 0.55 : 1;
+                    animate color { duration: Tok.ease; easing: Ease.settle; }
+                    font-size: 14px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                if root.marked: StyledText {
+                    text: root.marks[i];
+                    default-color: ink;
+                    opacity: off ? 0.55 : 1;
+                    default-font-size: 14px;
+                    vertical-alignment: center;
+                }
+            }
+            ta := TouchArea {
+                enabled: !off && root.enabled;
+                mouse-cursor: pointer;
+                clicked => { root.picked(i); }
+            }
+        }
+    }
+}
+
+// One line of text (folder, template, languages). No outline; focused, it
+// is open, so it takes the lighter surface.
+component Field inherits Rectangle {
+    in property <string> value;
+    in property <string> placeholder;
+    in property <bool> placeholder-in-use;
+    callback typed(string);
+    height: 36px;
+    width: clamp(measure.preferred-width + 30px, 170px, 400px);
+    border-radius: 10px;
+    background: input.has-focus ? Tok.sel : Tok.quiet;
+    animate background { duration: Tok.ease; easing: Ease.settle; }
+    measure := Text {
+        visible: false;
+        text: input.text != "" ? input.text : root.placeholder;
+        font-size: 14px;
+    }
+    if input.text == "": Text {
+        x: 14px;
+        width: parent.width - 28px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.placeholder;
+        color: root.placeholder-in-use ? Tok.soft : Tok.muted;
+        font-size: 14px;
+        overflow: elide;
+    }
+    input := TextInput {
+        x: 14px;
+        width: parent.width - 28px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.value;
+        color: self.has-focus ? Tok.text : Tok.soft;
+        font-size: 14px;
+        single-line: true;
+        edited => { root.typed(self.text); }
+    }
+}
+
+// "↗": the link opens in your browser. 24-unit grid, 2-unit stroke, round
+// ends; the player and the settings share it.
+export component OutArrow inherits Rectangle {
+    in property <color> ink;
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.ink;
+        stroke-width: 2px * parent.width / 24px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        fill: transparent;
+        commands: "M 8.5 6.5 L 17.5 6.5 L 17.5 15.5 M 17.5 6.5 L 6.5 17.5";
+    }
+}
+
+// A plain action. Press sinks to 97 % and lightens 4 %; release springs
+// back (the action never waits for the motion). A link carries the ↗ after
+// its text.
+component PlainButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> link;
+    callback clicked();
+    height: 36px;
+    width: label.preferred-width + (root.link ? 32px + 19px : 32px);
+    border-radius: 10px;
+    background: Tok.halo.with-alpha(0.05 + (ta.pressed ? Tok.press-light : 0));
+    animate background { duration: ta.pressed ? Tok.ease-fast : Tok.release; easing: Ease.settle; }
+    transform-scale-x: ta.pressed ? Tok.press-plate * 100% : 100%;
+    transform-scale-y: ta.pressed ? Tok.press-plate * 100% : 100%;
+    animate transform-scale-x, transform-scale-y { duration: ta.pressed ? Tok.ease-fast : Tok.release; easing: Ease.settle; }
+    label := Text {
+        x: 16px;
+        width: self.preferred-width;
+        height: parent.height;
+        text: root.text;
+        color: Tok.text;
+        font-size: 14px;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    if root.link: OutArrow {
+        x: 16px + label.preferred-width + 6px;
+        y: (parent.height - self.height) / 2;
+        width: 13px;
+        height: 13px;
+        ink: ta.has-hover ? Tok.text : Tok.soft;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// "?" beside a label: opens the longer explanation under its row.
+component QMark inherits Rectangle {
+    in property <bool> open;
+    callback clicked();
+    width: 19px;
+    height: 19px;
+    border-radius: 9.5px;
+    background: root.open ? Tok.sel : Tok.quiet;
+    animate background { duration: Tok.ease; easing: Ease.settle; }
+    Text {
+        text: "?";
+        color: root.open || qa.has-hover ? Tok.text : Tok.muted;
+        animate color { duration: qa.has-hover ? Tok.hover-in : Tok.hover-out; easing: Ease.settle; }
+        font-size: 11.5px;
+        font-weight: 800;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    qa := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A row: name, "?", hint; the control at the right; the help opens below.
+component RowView inherits VerticalLayout {
+    in property <SetRow> r;
+    in property <bool> marked;
+    in property <SetMarks> m;
+    in property <bool> gold;
+    in property <bool> help-open;
+    callback help-clicked();
+    callback toggled(bool);
+    callback slid(float);
+    callback picked(int);
+    callback typed(string);
+    callback pressed();
+    callback pressed2();
+
+    Rectangle {
+        height: 1px;
+        background: Tok.line;
+    }
+    HorizontalLayout {
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 24px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+            HorizontalLayout {
+                alignment: start;
+                spacing: 9px;
+                if !root.marked: Text {
+                    text: root.r.label;
+                    color: Tok.text;
+                    font-size: 15.5px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+                if root.marked: StyledText {
+                    text: root.m.label;
+                    default-color: Tok.text;
+                    default-font-size: 15.5px;
+                    vertical-alignment: center;
+                }
+                if root.r.help != "": VerticalLayout {
+                    alignment: center;
+                    QMark {
+                        open: root.help-open;
+                        clicked => { root.help-clicked(); }
+                    }
+                }
+            }
+            // the hint wraps at 640 px; the filler keeps that limit local
+            // (a bare max-width would cap the whole window's width)
+            if root.r.hint != "": HorizontalLayout {
+                if !root.marked: Text {
+                    max-width: 640px;
+                    horizontal-stretch: 1;
+                    text: root.r.hint;
+                    color: Tok.muted;
+                    font-size: 13.5px;
+                    line-height-factor: 1.06;
+                    wrap: word-wrap;
+                }
+                if root.marked: StyledText {
+                    max-width: 640px;
+                    horizontal-stretch: 1;
+                    text: root.m.hint;
+                    default-color: Tok.muted;
+                    default-font-size: 13.5px;
+                }
+                Rectangle {
+                    horizontal-stretch: 0;
+                }
+            }
+        }
+        if root.r.kind == 0: VerticalLayout {
+            alignment: center;
+            Switch {
+                on: root.r.on;
+                enabled: root.r.enabled;
+                toggled(v) => { root.toggled(v); }
+            }
+        }
+        if root.r.kind == 1: VerticalLayout {
+            alignment: center;
+            Slider {
+                value: root.r.value;
+                minimum: root.r.min;
+                maximum: root.r.max;
+                step: root.r.step;
+                scale: root.r.scale;
+                decimals: root.r.decimals;
+                unit: root.r.unit;
+                stops: root.r.options;
+                enabled: root.r.enabled;
+                released(v) => { root.slid(v); }
+            }
+        }
+        if root.r.kind == 2: VerticalLayout {
+            alignment: center;
+            Choice {
+                options: root.r.options;
+                disabled: root.r.disabled;
+                index: root.r.index;
+                gold: root.gold;
+                marked: root.marked;
+                marks: root.m.options;
+                enabled: root.r.enabled;
+                picked(i) => { root.picked(i); }
+            }
+        }
+        if root.r.kind == 3: VerticalLayout {
+            alignment: center;
+            Field {
+                value: root.r.text;
+                placeholder: root.r.placeholder;
+                placeholder-in-use: root.r.on;
+                typed(t) => { root.typed(t); }
+            }
+        }
+        if root.r.kind == 4: VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 8px;
+                PlainButton {
+                    text: root.r.text;
+                    link: root.r.link;
+                    clicked => { root.pressed(); }
+                }
+                if root.r.text2 != "": PlainButton {
+                    text: root.r.text2;
+                    link: root.r.link;
+                    clicked => { root.pressed2(); }
+                }
+            }
+        }
+        if root.r.kind == 5 && !root.marked: Text {
+            text: root.r.text;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            color: Tok.soft;
+            font-size: 14px;
+            font-weight: 800;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+        if root.r.kind == 5 && root.marked: StyledText {
+            text: root.m.text;
+            default-color: Tok.soft;
+            default-font-size: 14px;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+    }
+    // the help grows open from rest and settles; closing folds it away
+    if root.r.help != "": Rectangle {
+        height: root.help-open ? help.preferred-height : 0px;
+        clip: true;
+        animate height { duration: Tok.ease-slow; easing: Ease.settle; }
+        help := VerticalLayout {
+            y: 0;
+            height: self.preferred-height;
+            // spacing: 24 px from the row, a rule, 12 px to the text
+            Rectangle { height: 12px; }
+            Rectangle {
+                height: 1px;
+                background: Tok.line;
+            }
+            Rectangle { height: 12px; }
+            Text {
+                text: root.r.help;
+                color: Tok.soft;
+                font-size: 14px;
+                line-height-factor: 1.13;
+                wrap: word-wrap;
+            }
+            Rectangle { height: 14px; }
+        }
+    }
+}
+
+// A group card on the raised surface: its title, then its rows. New pages
+// dissolve in (visible on the first frame, settled in about 0.16 s).
+component GroupCard inherits Rectangle {
+    in property <string> title;
+    // a card that is a thing of its own (the Vision Engine): its on/off in
+    // the header, the hint under the title, the help folding open below
+    in property <bool> has-switch;
+    in property <SetRow> sw;
+    in property <bool> help-open;
+    callback switch-toggled(bool);
+    callback help-clicked();
+    background: Tok.raised;
+    border-radius: 12px;
+    opacity: 0.35;
+    init => { self.opacity = 1; }
+    animate opacity { duration: Tok.ease-slow; easing: Ease.settle; }
+    VerticalLayout {
+        padding-left: 22px;
+        padding-right: 22px;
+        padding-top: 4px;
+        padding-bottom: 6px;
+        if !root.has-switch: VerticalLayout {
+            padding-top: 14px;
+            padding-bottom: 6px;
+            Text {
+                text: root.title;
+                color: Tok.text;
+                font-size: 17px;
+                font-weight: 800;
+            }
+        }
+        if root.has-switch: HorizontalLayout {
+            padding-top: 14px;
+            padding-bottom: 12px;
+            spacing: 24px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 3px;
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 9px;
+                    Text {
+                        text: root.title;
+                        color: Tok.text;
+                        font-size: 17px;
+                        font-weight: 800;
+                        vertical-alignment: center;
+                    }
+                    if root.sw.help != "": VerticalLayout {
+                        alignment: center;
+                        QMark {
+                            open: root.help-open;
+                            clicked => { root.help-clicked(); }
+                        }
+                    }
+                }
+                if root.sw.hint != "": Text {
+                    text: root.sw.hint;
+                    color: Tok.muted;
+                    font-size: 13.5px;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    on: root.sw.on;
+                    enabled: root.sw.enabled;
+                    toggled(v) => { root.switch-toggled(v); }
+                }
+            }
+        }
+        if root.has-switch && root.sw.help != "": Rectangle {
+            height: root.help-open ? hhelp.preferred-height : 0px;
+            clip: true;
+            animate height { duration: Tok.ease-slow; easing: Ease.settle; }
+            hhelp := VerticalLayout {
+                y: 0;
+                height: self.preferred-height;
+                Text {
+                    text: root.sw.help;
+                    color: Tok.soft;
+                    font-size: 14px;
+                    line-height-factor: 1.13;
+                    wrap: word-wrap;
+                }
+                Rectangle { height: 14px; }
+            }
+        }
+        @children
+    }
+}
+
+export component SettingsWindow inherits Window {
+    title: Tok.app-name + " · Settings";
+    preferred-width: 1600px;
+    preferred-height: 940px;
+    min-width: 860px;    // (settings_ui.rs, SMALLEST)
+    min-height: 460px;
+    background: Tok.window-bg;
+    default-font-family: "Manrope";
+    in property <bool> dark: true;
+
+    // set by the player (app.rs) when the bar changes them; each change
+    // re-reads the rows (settings_ui.rs)
+    in-out property <int> clarity-default;
+    in-out property <float> clarity-strength;
+    in-out property <bool> bit-perfect;
+    callback external-changed();
+    changed clarity-default => { root.external-changed(); }
+    changed clarity-strength => { root.external-changed(); }
+    changed bit-perfect => { root.external-changed(); }
+
+    // every row of every page; the current view's groups; the side list
+    in property <[SetRow]> rows;
+    in property <[SetGroup]> groups;
+    in property <[SetNav]> nav;
+    in property <int> nav-current;
+    // a small screen (a laptop's at a scale of 2): a narrower side, and its
+    // entries closer together, so all of them are there
+    property <bool> small: root.width < 1000px;
+    property <length> nav-h: clamp((root.height - 135px) / max(9, root.nav.length), 34px, 46px);
+    in property <string> page-title;
+    in property <string> page-sub;
+    // the page's first choice row: its choice in use is gold (dark only)
+    in property <int> gold-row: -1;
+    // the row whose help is open (one at a time)
+    in-out property <int> help-row: -1;
+    in-out property <string> query;
+    // the page's scroll position (content-y: 0 at the top, negative below)
+    in-out property <length> scroll-y;
+    // the card whose header switch is this row comes to the top
+    in property <int> goto-row: -1;
+
+    callback nav-clicked(int);
+    callback search-edited(string);
+    callback row-toggled(int, bool);
+    callback row-slid(int, float);
+    callback row-picked(int, int);
+    callback row-typed(int, string);
+    callback row-pressed(int);
+    callback row-pressed2(int);
+
+    init => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+    changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+
+    // (placed by hand: the side's width follows the window's)
+    HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        // ---------------------------------------------------- side list
+        Rectangle {
+            width: root.small ? 232px : 310px;
+            background: Tok.side;
+            Text {
+                x: 28px;
+                y: 26px;
+                text: "Settings";
+                color: Tok.text;
+                font-size: 15px;
+                font-weight: 800;
+            }
+            search := Rectangle {
+                x: 16px;
+                y: 65px;
+                width: parent.width - 32px;
+                height: 44px;
+                border-radius: 10px;
+                background: Tok.quiet;
+                NavIcon {
+                    x: 12px;
+                    y: (parent.height - self.height) / 2;
+                    width: 18px;
+                    height: 18px;
+                    kind: 9;
+                    ink: Tok.muted;
+                }
+                if box.text == "": Text {
+                    x: 42px;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text: "Search every setting";
+                    color: Tok.muted;
+                    font-size: 15px;
+                }
+                box := TextInput {
+                    x: 42px;
+                    width: parent.width - 54px;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text <=> root.query;
+                    color: Tok.text;
+                    font-size: 15px;
+                    single-line: true;
+                    edited => { root.search-edited(self.text); }
+                    key-pressed(e) => {
+                        if e.text == Key.Escape && self.text != "" {
+                            self.text = "";
+                            root.search-edited("");
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+            }
+            // the entries: one plate and one marker glide to the current one
+            list := Rectangle {
+                x: 16px;
+                y: 123px;
+                width: parent.width - 32px;
+                height: root.nav.length * root.nav-h;
+                Rectangle {
+                    y: root.nav-current * root.nav-h;
+                    width: parent.width;
+                    height: root.nav-h - 2px;
+                    border-radius: 8px;
+                    background: Tok.sel;
+                    opacity: root.nav-current >= 0 ? 1 : 0;
+                    animate y { duration: 200ms; easing: Ease.settle; }
+                }
+                Rectangle {
+                    x: 0;
+                    y: (root.nav-current + 0.5) * root.nav-h - 10px;
+                    width: 3px;
+                    height: 18px;
+                    border-radius: 1.5px;
+                    background: Tok.gold-dark;
+                    // no marker in the light theme (no gold there)
+                    opacity: (root.nav-current >= 0 ? 1 : 0) * (1 - Tok.light);
+                    animate y { duration: 200ms; easing: Ease.settle; }
+                }
+                for n[i] in root.nav: Rectangle {
+                    property <bool> on: i == root.nav-current;
+                    property <color> ink: self.on ? Tok.gold-dark : (ta.has-hover ? Tok.text : Tok.muted);
+                    y: i * root.nav-h;
+                    width: parent.width;
+                    height: root.nav-h - 2px;
+                    // a new entry (search results) dissolves in
+                    opacity: 0.35;
+                    init => { self.opacity = 1; }
+                    animate opacity { duration: Tok.ease-slow; easing: Ease.settle; }
+                    NavIcon {
+                        x: 12px;
+                        y: (parent.height - self.height) / 2;
+                        width: 19px;
+                        height: 19px;
+                        kind: n.icon;
+                        ink: ink;
+                    }
+                    Text {
+                        x: 43px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: n.title;
+                        color: ink;
+                        animate color { duration: Tok.ease; easing: Ease.settle; }
+                        font-size: 15.5px;
+                        font-weight: 700;
+                    }
+                    if n.count != "": Text {
+                        x: parent.width - self.width - 12px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: n.count;
+                        color: Tok.muted;
+                        font-size: 13px;
+                        font-weight: 600;
+                    }
+                    ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.nav-clicked(i); }
+                    }
+                }
+            }
+        }
+
+        // ---------------------------------------------------- the page
+        page := Rectangle {
+            horizontal-stretch: 1;
+            property <length> total: content.preferred-height;
+            property <bool> overflows: self.total > flick.height + 1px;
+            property <length> track: self.height - 60px;
+            flick := Flickable {
+                mouse-drag-pan-enabled: false;
+                content-height: content.preferred-height;
+                content-y <=> root.scroll-y;
+                content := VerticalLayout {
+                    width: flick.width;
+                    padding-left: root.small ? 22px : 40px;
+                    padding-right: root.small ? 22px : 40px;
+                    padding-top: 30px;
+                    padding-bottom: 40px;
+                    spacing: 18px;
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: root.page-title;
+                            color: Tok.text;
+                            font-size: 26px;
+                            font-weight: 800;
+                            letter-spacing: -0.52px;
+                        }
+                        Text {
+                            text: root.page-sub;
+                            color: Tok.muted;
+                            font-size: 14px;
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 14px;
+                        for g in root.groups: GroupCard {
+                            property <bool> wanted: g.header >= 0 && g.header == root.goto-row;
+                            changed wanted => {
+                                if self.wanted {
+                                    root.scroll-y = -max(0px, min(page.total - flick.height, parent.y + self.y - 24px));
+                                }
+                            }
+                            title: g.title;
+                            has-switch: g.header >= 0;
+                            sw: g.header >= 0 ? root.rows[g.header] : root.rows[0];
+                            help-open: g.header >= 0 && g.header == root.help-row;
+                            help-clicked => { root.help-row = root.help-row == g.header ? -1 : g.header; }
+                            switch-toggled(v) => { root.row-toggled(g.header, v); }
+                            for idx[i] in g.rows: RowView {
+                                r: root.rows[idx];
+                                marked: g.marks.length > i;
+                                m: g.marks[i];
+                                gold: idx == root.gold-row;
+                                help-open: idx == root.help-row;
+                                help-clicked => { root.help-row = root.help-row == idx ? -1 : idx; }
+                                toggled(v) => { root.row-toggled(idx, v); }
+                                slid(v) => { root.row-slid(idx, v); }
+                                picked(c) => { root.row-picked(idx, c); }
+                                typed(t) => { root.row-typed(idx, t); }
+                                pressed => { root.row-pressed(idx); }
+                                pressed2 => { root.row-pressed2(idx); }
+                            }
+                        }
+                    }
+                }
+            }
+            // the page goes on: a fade at the bottom, gone once at the end
+            Rectangle {
+                y: parent.height - 90px;
+                height: 90px;
+                background: @linear-gradient(180deg, Tok.window-bg.with-alpha(0) 0%, Tok.window-bg 89%);
+                opacity: page.overflows ? clamp((page.total - flick.height + flick.content-y) / 60px, 0, 1) : 0;
+            }
+            // and a thin line sized to the visible part
+            Rectangle {
+                x: parent.width - 9px;
+                width: 3px;
+                height: page.track * min(1, flick.height / max(1px, page.total));
+                y: 30px + (page.track - self.height) * clamp(-flick.content-y / max(1px, page.total - flick.height), 0, 1);
+                border-radius: 1.5px;
+                background: Tok.halo.with-alpha(0.14);
+                opacity: page.overflows ? 1 : 0;
+                animate opacity { duration: Tok.ease; easing: Ease.settle; }
+            }
+        }
+    }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "ah-video"
+description = "The VideoEngine interface and its libmpv implementation (render API over OpenGL)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ah-comb = { path = "../ah-comb" }
+serde_json = "1"
